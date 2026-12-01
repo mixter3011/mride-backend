@@ -101,7 +101,7 @@ func NewWebSocketSvc(db *gorm.DB) *WebSocketSvc {
 			CheckOrigin: func(r *http.Request) bool {
 				origin := r.Header.Get("Origin")
 				allowedOrigins := []string{
-					"https://mride.senachi.me",
+					"https://mride.saby.to",
 				}
 
 				for _, allowed := range allowedOrigins {
