@@ -1,8 +1,8 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
-	"time"
 
 	"mride-backend/internal/models"
 	"mride-backend/internal/services"
@@ -40,6 +40,7 @@ func (h *AuthHandler) SignUp(c *gin.Context) {
 		return
 	}
 
+	req.RotateRefresh = c.GetHeader("X-Refresh-Rotation") == "1"
 	resp, err := h.authSvc.SignUp(req)
 	if err != nil {
 		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
@@ -61,6 +62,7 @@ func (h *AuthHandler) SignIn(c *gin.Context) {
 		return
 	}
 
+	req.RotateRefresh = c.GetHeader("X-Refresh-Rotation") == "1"
 	resp, err := h.authSvc.SignIn(req)
 	if err != nil {
 		utils.ErrJSON(c, http.StatusUnauthorized, err.Error())
@@ -323,37 +325,16 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 		return
 	}
 
-	claims, err := h.authSvc.ValidateRefreshToken(req.RefreshToken)
-	if err != nil {
+	response, err := h.authSvc.Refresh(c.Request.Context(), req.RefreshToken, c.GetHeader("X-Refresh-Rotation") == "1")
+	if errors.Is(err, services.ErrTokenInvalid) || errors.Is(err, services.ErrTokenExpired) {
 		utils.ErrJSON(c, http.StatusUnauthorized, "Invalid refresh token")
 		return
 	}
-
-	user, err := h.authSvc.GetUserByID(claims.UserID)
 	if err != nil {
-		utils.ErrJSON(c, http.StatusUnauthorized, "User not found")
+		utils.ErrJSON(c, http.StatusInternalServerError, "Could not refresh session")
 		return
 	}
-
-	if user.RefreshToken != req.RefreshToken {
-		utils.ErrJSON(c, http.StatusUnauthorized, "Refresh token mismatch")
-		return
-	}
-
-	if time.Now().After(user.RefreshTokenExpiry) {
-		utils.ErrJSON(c, http.StatusUnauthorized, "Refresh token expired")
-		return
-	}
-
-	newAccessToken, err := h.authSvc.GenToken(int(user.ID), user.Email)
-	if err != nil {
-		utils.ErrJSON(c, http.StatusInternalServerError, "Could not generate access token")
-		return
-	}
-
-	utils.SuccJSON(c, "Token refreshed", gin.H{
-		"token": newAccessToken,
-	})
+	utils.SuccJSON(c, "Token refreshed", response)
 }
 
 func (h *AuthHandler) Logout(c *gin.Context) {
@@ -363,10 +344,23 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 		return
 	}
 
-	if err := h.authSvc.Logout(userID.(int)); err != nil {
+	if err := h.authSvc.Logout(c.Request.Context(), userID.(int), c.GetString("session_id")); err != nil {
 		utils.ErrJSON(c, http.StatusInternalServerError, "Failed to logout")
 		return
 	}
 
+	utils.SuccJSON(c, "Logged out successfully", nil)
+}
+
+func (h *AuthHandler) LogoutAll(c *gin.Context) {
+	userID := c.GetInt("user_id")
+	if userID <= 0 {
+		utils.ErrJSON(c, http.StatusUnauthorized, "User not authenticated")
+		return
+	}
+	if err := h.authSvc.LogoutAll(c.Request.Context(), userID); err != nil {
+		utils.ErrJSON(c, http.StatusInternalServerError, "Failed to logout")
+		return
+	}
 	utils.SuccJSON(c, "Logged out successfully", nil)
 }

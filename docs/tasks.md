@@ -20,7 +20,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T03 | Bug: history shows no past rides. `GET /rides/history?role=created\|joined&status=&cursor=&limit=` with cursor pagination, newest first | [x] | T00 | Tests cover both roles, completed/cancelled/expired, pagination |
 | T04 | Login persistence (T04a–T04d) | [~] | T00 | Tests: refresh rotation, reuse revokes family, expired vs invalid codes; triage report states which side was at fault |
 | T04a | Require a persistent signing key and separate access and refresh JWT validation | [x] | T00 | Existing signed tokens work for their intended use, refresh tokens cannot authenticate API/WS requests, and validation distinguishes expired and invalid tokens |
-| T04b | Add hashed refresh-token families with an additive migration and wire rotation, reuse detection, and revocation into auth endpoints including `/auth/logout-all` | [ ] | T04a | Rotation returns a replacement, reuse revokes its family, other families stay independent, and current mobile builds have a compatible transition |
+| T04b | Add hashed refresh-token families with an additive migration and wire rotation, reuse detection, and revocation into auth endpoints including `/auth/logout-all` | [x] | T04a | Rotation returns a replacement, reuse revokes its family, other families stay independent, and current mobile builds have a compatible transition |
 | T04c | Add `GET /me`, HTTP 401 codes `token_expired` and `token_invalid`, and issue approximately 15-minute access tokens | [ ] | T04b | HTTP tests cover both 401 codes and the existing-client refresh flow |
 | T04d | Close WebSockets with code 4401 when their access token expires | [ ] | T04c | An authenticated connection closes at expiry and reconnects with a refreshed access token |
 | T05 | Ride lifecycle (T05a–T05b) | [~] | T00 | Migration up/down and worker tests with a fake clock |
@@ -51,6 +51,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T02] GET `/rides/nearby` — the caller's upcoming rides appear first, even if full or outside the search area. They include `my_role` (`driver` or `passenger`) and `my_status` (currently `active`). The fields are omitted for other rides. Breaking? No. Flutter may use the fields to identify existing rides.
 - [T03] GET `/rides/history` — new authenticated history endpoint. Breaking? No. To show history, Flutter sends `role=created` or `role=joined`, reads `data.rides`, and passes a nonempty `data.next_cursor` with the same role and status to retrieve the next page.
 - [T04a] Protected HTTP routes and GET `/ws` use access tokens. POST `/auth/refresh` uses refresh tokens. Existing paths, response bodies, and token lifetimes are unchanged. Flutter should continue sending each credential to its intended endpoint.
+- [T04b] POST `/auth/signup`, `/auth/signin`, and `/auth/refresh` accept optional `X-Refresh-Rotation: 1`. A rotation-aware client must replace its saved tokens together after each refresh and serialize refresh calls. Older clients can omit the header and continue using a reusable refresh token. POST `/auth/logout` revokes the caller's family. POST `/auth/logout-all` revokes the caller's refresh families across devices.
 - [T05a] A ride may expire or complete during a background sweep. GET `/rides/active` stops listing completed rides, and GET `/rides/history` includes them. Existing clients continue to receive the same status values and response fields.
 
 ## T01a probe examples
@@ -135,6 +136,21 @@ curl -i -H 'Content-Type: application/json' \
 
 The profile calls return 200 for a valid access token and 401 for a refresh token. A current refresh token belongs in the refresh request body. For a WebSocket handshake, use the access token with the T01c example.
 
+## T04b session examples
+
+```sh
+curl -i -H 'Content-Type: application/json' -H 'X-Refresh-Rotation: 1' \
+  --data-binary @signup.json "${API_BASE_URL}/auth/signup"
+curl -i -H 'Content-Type: application/json' -H 'X-Refresh-Rotation: 1' \
+  --data-binary @signin.json "${API_BASE_URL}/auth/signin"
+curl -i -H 'Content-Type: application/json' -H 'X-Refresh-Rotation: 1' \
+  --data "{\"refresh_token\":\"${REFRESH_TOKEN}\"}" "${API_BASE_URL}/auth/refresh"
+curl -i -X POST -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/auth/logout"
+curl -i -X POST -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/auth/logout-all"
+```
+
+Each sign-in creates a separate family. Rotation replaces the refresh token, and replaying the previous token revokes its family. A valid token in the legacy user column is imported as a hash on first refresh. Until that exchange, the old token remains in its existing column.
+
 ## T05a lifecycle examples
 
 ```sh
@@ -155,6 +171,13 @@ The worker runs at startup and every minute. It expires unstarted rides past dep
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-06 — T04b — done
+- Root cause: The backend overrode the user's refresh credential on every sign-in, so a second device could invalidate the first device's refresh.
+- Fix: Added migration 000001 for hashed tokens and families. Rotation, replay, and logout serialize on the account row. The legacy refresh path imports pre-migration tokens on use and keeps reusable refresh behavior unless the client opts in.
+- Verification: Curl returned 200 when refreshing the first sign-in after a second sign-in against disposable PostgreSQL 15. Concurrent exchanges produced one replacement and one replay rejection, and the replay revoked only that family. HTTP and legacy-import tests passed. The fixture reported existing startup index errors for `user_fcm_tokens` and subscription `recurring_days`.
+- Files touched: Auth models, services, routes, and tests, CORS header handling, database migrations and startup, OpenAPI, and task notes.
+- Next session should know: The API applies numbered up migrations after its existing GORM initialization. Confirm a fresh database backup before starting the release against the droplet database. The backup command is under the T01d examples.
 
 ### 2026-12-06 — T05a — done
 - Symptom and reproduction: With the old startup cleanup, the fake-clock regression left an overdue ride in `started`. In the loopback fixture, the completed-history curl above returned 200 with only completed ride 1 before a sweep. After the sweep the same request returned 200 with completed rides 5 and 1.

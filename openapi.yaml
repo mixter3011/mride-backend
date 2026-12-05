@@ -206,10 +206,32 @@ paths:
           description: A valid access token is required.
         '404':
           description: The authenticated user no longer exists.
+  /auth/signup:
+    post:
+      summary: Create an account and issue its first session
+      parameters:
+        - $ref: '#/components/parameters/RefreshRotation'
+      responses:
+        '200':
+          description: Account created with data.token, data.refresh_token, and data.user.
+        '400':
+          description: Invalid signup details.
+  /auth/signin:
+    post:
+      summary: Sign in and create an independent session
+      parameters:
+        - $ref: '#/components/parameters/RefreshRotation'
+      responses:
+        '200':
+          description: Signed in with data.token, data.refresh_token, and data.user.
+        '401':
+          description: Invalid credentials.
   /auth/refresh:
     post:
       summary: Exchange the current refresh token for an access token
       security: []
+      parameters:
+        - $ref: '#/components/parameters/RefreshRotation'
       requestBody:
         required: true
         content:
@@ -234,10 +256,33 @@ paths:
                     required: [token]
                     properties:
                       token: {type: string}
+                      refresh_token:
+                        type: string
+                        description: Present for a rotating session. Replace the previously stored refresh token atomically.
         '400':
           description: A JSON refresh token is required.
         '401':
           description: The refresh token is invalid, expired, revoked, or of the wrong type.
+  /auth/logout:
+    post:
+      summary: Revoke the current session's refresh-token family
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Logged out successfully.
+        '401':
+          description: A valid access token is required.
+  /auth/logout-all:
+    post:
+      summary: Revoke all refresh-token families for the caller
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Logged out successfully.
+        '401':
+          description: A valid access token is required.
   /ws:
     get:
       summary: Upgrade to the authenticated WebSocket
@@ -255,6 +300,12 @@ paths:
         '429':
           description: Too many connection attempts.
 components:
+  parameters:
+    RefreshRotation:
+      name: X-Refresh-Rotation
+      in: header
+      description: Send 1 when the client can persist a new refresh token. Rotation remains enabled for that session.
+      schema: {type: string, enum: ['1']}
   responses:
     BodyTooLarge:
       description: HTTP 413. Request body exceeds 1 MiB.

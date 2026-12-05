@@ -155,6 +155,7 @@ func main() {
 	protected := r.Group("/", middleware.AuthMiddleware(jwtSvc))
 	{
 		protected.POST("/auth/logout", authHandler.Logout)
+		protected.POST("/auth/logout-all", authHandler.LogoutAll)
 		protected.POST("/auth/send-otp", otpHandler.SendOTP)
 		protected.POST("/auth/verify-otp", otpHandler.VerifyOTP)
 		protected.POST("/auth/send-email-otp", otpHandler.SendEmailOTP)

@@ -13,15 +13,86 @@ import (
 	"mride-backend/internal/middleware"
 	"mride-backend/internal/models"
 	"mride-backend/internal/services"
+	"mride-backend/internal/testutils"
 	"mride-backend/internal/utils"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/bcrypt"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
+
+func TestSessionRotationAndRevocation(t *testing.T) {
+	db := testutils.SetupTestDB(t, &models.User{}, &models.AuthRefreshFamily{}, &models.AuthRefreshToken{})
+	password, err := bcrypt.GenerateFromPassword([]byte("fixture-password"), bcrypt.MinCost)
+	require.NoError(t, err)
+	for _, email := range []string{"member@example.test", "other@example.test"} {
+		require.NoError(t, db.Create(&models.User{Email: email, PasswordHash: string(password)}).Error)
+	}
+	jwt := services.NewJWTSvc("fixture-signing-key", db)
+	handler := handlers.NewAuthHandler(services.NewAuthSvc(db, jwt), nil)
+	router := gin.New()
+	router.POST("/auth/signin", handler.SignIn)
+	router.POST("/auth/refresh", handler.RefreshToken)
+	secured := router.Group("/auth", middleware.AuthMiddleware(jwt))
+	secured.POST("/logout", handler.Logout)
+	secured.POST("/logout-all", handler.LogoutAll)
+
+	request := func(path string, data map[string]string, access string, rotate bool) *httptest.ResponseRecorder {
+		t.Helper()
+		body, err := json.Marshal(data)
+		require.NoError(t, err)
+		req := httptest.NewRequest(http.MethodPost, "/auth/"+path, bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if access != "" {
+			req.Header.Set("Authorization", "Bearer "+access)
+		}
+		if rotate {
+			req.Header.Set("X-Refresh-Rotation", "1")
+		}
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, req)
+		return resp
+	}
+	tokens := func(resp *httptest.ResponseRecorder) models.RefreshResp {
+		t.Helper()
+		require.Equal(t, http.StatusOK, resp.Code)
+		var body struct{ Data models.RefreshResp }
+		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &body))
+		require.NotEmpty(t, body.Data.Token)
+		return body.Data
+	}
+	signIn := func(email string, rotate bool) models.RefreshResp {
+		return tokens(request("signin", map[string]string{
+			"email": email, "password": "fixture-password", "phone": "1234567890",
+		}, "", rotate))
+	}
+	refresh := func(token string) *httptest.ResponseRecorder {
+		return request("refresh", map[string]string{"refresh_token": token}, "", false)
+	}
+
+	first := signIn("member@example.test", true)
+	legacy := signIn("member@example.test", false)
+	other := signIn("other@example.test", false)
+	require.NotEqual(t, first.RefreshToken, legacy.RefreshToken)
+	replacement := tokens(refresh(first.RefreshToken))
+	require.NotEmpty(t, replacement.RefreshToken)
+	require.NotEqual(t, first.RefreshToken, replacement.RefreshToken)
+	require.Equal(t, http.StatusUnauthorized, refresh(first.RefreshToken).Code)
+	require.Equal(t, http.StatusUnauthorized, refresh(replacement.RefreshToken).Code)
+	require.Empty(t, tokens(refresh(legacy.RefreshToken)).RefreshToken)
+	require.Empty(t, tokens(refresh(legacy.RefreshToken)).RefreshToken)
+
+	active := signIn("member@example.test", true)
+	require.Equal(t, http.StatusOK, request("logout", nil, active.Token, false).Code)
+	require.Equal(t, http.StatusUnauthorized, refresh(active.RefreshToken).Code)
+	require.Equal(t, http.StatusOK, request("logout-all", nil, legacy.Token, false).Code)
+	require.Equal(t, http.StatusUnauthorized, refresh(legacy.RefreshToken).Code)
+	require.Equal(t, http.StatusOK, refresh(other.RefreshToken).Code)
+}
 
 func TestRefreshCredentialCannotAccessProfile(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -59,7 +130,7 @@ func TestRefreshCredentialCannotAccessProfile(t *testing.T) {
 func setupRouterAndHandler(t *testing.T) (*gin.Engine, *services.AuthSvc) {
 	db, err := gorm.Open(sqlite.Open("file::memory:?cache=shared"), &gorm.Config{})
 	assert.NoError(t, err)
-	err = db.AutoMigrate(&models.User{}, &models.PendingPhoneUpdate{})
+	err = db.AutoMigrate(&models.User{}, &models.PendingPhoneUpdate{}, &models.AuthRefreshFamily{}, &models.AuthRefreshToken{})
 	assert.NoError(t, err)
 
 	jwtSvc := services.NewJWTSvc("test-secret", db)
@@ -229,7 +300,7 @@ func TestUpdatePasswordHandler(t *testing.T) {
 
 func TestRefreshTokenHandler(t *testing.T) {
 	db, _ := gorm.Open(sqlite.Open("file::memory:?cache=shared"), &gorm.Config{})
-	if err := db.AutoMigrate(&models.User{}); err != nil {
+	if err := db.AutoMigrate(&models.User{}, &models.AuthRefreshFamily{}, &models.AuthRefreshToken{}); err != nil {
 		t.Errorf("AutoMigrate failed: %v", err)
 	}
 

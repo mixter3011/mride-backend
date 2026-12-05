@@ -1,6 +1,7 @@
 package services_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -14,7 +15,7 @@ import (
 )
 
 func createAuthSvc(t *testing.T) (*services.AuthSvc, *gorm.DB) {
-	db := testutils.SetupTestDB(t, &models.User{}, &models.PendingPhoneUpdate{})
+	db := testutils.SetupTestDB(t, &models.User{}, &models.PendingPhoneUpdate{}, &models.AuthRefreshFamily{}, &models.AuthRefreshToken{})
 	jwtSvc := services.NewJWTSvc("test-secret", db)
 	authSvc := services.NewAuthSvc(db, jwtSvc)
 	return authSvc, db
@@ -36,8 +37,6 @@ func TestAuthSignUpSignInLogoutFlow(t *testing.T) {
 	assert.NotEmpty(t, resp.RefreshToken)
 	assert.Equal(t, signUp.Email, resp.User.Email)
 
-	assert.WithinDuration(t, time.Now().Add(7*24*time.Hour), resp.User.RefreshTokenExpiry, time.Hour)
-
 	signIn := models.SignInReq{
 		Email:    signUp.Email,
 		Password: signUp.Password,
@@ -51,16 +50,18 @@ func TestAuthSignUpSignInLogoutFlow(t *testing.T) {
 	var user models.User
 	err = db.First(&user, signInResp.User.ID).Error
 	assert.NoError(t, err)
-	assert.Equal(t, signInResp.RefreshToken, user.RefreshToken)
+	assert.Empty(t, user.RefreshToken)
+	assert.True(t, user.RefreshTokenExpiry.IsZero())
 
-	err = authSvc.Logout(int(user.ID))
+	jwt := services.NewJWTSvc("test-secret", db)
+	claims, err := jwt.ValidToken(signInResp.Token)
+	assert.NoError(t, err)
+	assert.NoError(t, authSvc.Logout(context.Background(), int(user.ID), claims.SessionID))
+	_, err = authSvc.Refresh(context.Background(), signInResp.RefreshToken, false)
+	assert.ErrorIs(t, err, services.ErrTokenInvalid)
+	_, err = authSvc.Refresh(context.Background(), resp.RefreshToken, false)
 	assert.NoError(t, err)
 
-	var loggedOut models.User
-	err = db.First(&loggedOut, user.ID).Error
-	assert.NoError(t, err)
-	assert.Equal(t, "", loggedOut.RefreshToken)
-	assert.True(t, loggedOut.RefreshTokenExpiry.IsZero())
 }
 
 func TestGetUserByID(t *testing.T) {
@@ -194,7 +195,7 @@ func TestPhoneAndLocationUpdates(t *testing.T) {
 	assert.Equal(t, 88.6, *updated.Longitude)
 }
 
-func TestValidateRefreshToken(t *testing.T) {
+func TestImportLegacyRefreshToken(t *testing.T) {
 	authSvc, db := createAuthSvc(t)
 
 	user := models.User{
@@ -204,22 +205,24 @@ func TestValidateRefreshToken(t *testing.T) {
 	}
 	assert.NoError(t, db.Create(&user).Error)
 
-	refreshToken, err := authSvc.GenRefreshToken(int(user.ID))
+	jwt := services.NewJWTSvc("test-secret", db)
+	refreshToken, err := jwt.GenRefreshToken(int(user.ID))
 	assert.NoError(t, err)
 
 	user.RefreshToken = refreshToken
 	user.RefreshTokenExpiry = time.Now().Add(7 * 24 * time.Hour)
 	assert.NoError(t, db.Save(&user).Error)
 
-	claims, err := authSvc.ValidateRefreshToken(refreshToken)
+	first, err := authSvc.Refresh(context.Background(), refreshToken, false)
 	assert.NoError(t, err)
-	assert.Equal(t, int(user.ID), claims.UserID)
+	assert.Empty(t, first.RefreshToken)
+	assert.NoError(t, db.First(&user, user.ID).Error)
+	assert.Empty(t, user.RefreshToken)
 
-	_, err = authSvc.ValidateRefreshToken("invalid.token.value")
-	assert.Error(t, err)
+	_, err = authSvc.Refresh(context.Background(), refreshToken, false)
+	assert.NoError(t, err)
 
-	otherToken, _ := authSvc.GenRefreshToken(999)
-	_, err = authSvc.ValidateRefreshToken(otherToken)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "refresh token not found or invalid")
+	otherToken, _ := jwt.GenRefreshToken(999)
+	_, err = authSvc.Refresh(context.Background(), otherToken, false)
+	assert.ErrorIs(t, err, services.ErrTokenInvalid)
 }

@@ -2,12 +2,12 @@ package services
 
 import (
 	"fmt"
-	"time"
 
 	"mride-backend/internal/models"
 	"mride-backend/internal/utils"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type AuthSvc struct {
@@ -54,32 +54,16 @@ func (a *AuthSvc) SignUp(req models.SignUpReq) (*models.AuthResp, error) {
 		Phone:        &req.Phone,
 	}
 
-	if err := a.db.Create(&user).Error; err != nil {
-		return nil, err
-	}
-
-	accessToken, err := a.jwtSvc.GenToken(int(user.ID), user.Email)
-	if err != nil {
-		return nil, err
-	}
-
-	refreshToken, err := a.jwtSvc.GenRefreshToken(int(user.ID))
-	if err != nil {
-		return nil, err
-	}
-
-	user.RefreshToken = refreshToken
-	user.RefreshTokenExpiry = time.Now().Add(7 * 24 * time.Hour)
-
-	if err := a.db.Save(&user).Error; err != nil {
-		return nil, err
-	}
-
-	return &models.AuthResp{
-		Token:        accessToken,
-		RefreshToken: refreshToken,
-		User:         user,
-	}, nil
+	var response *models.AuthResp
+	err = a.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&user).Error; err != nil {
+			return err
+		}
+		var err error
+		response, err = a.issueSession(tx, user, req.RotateRefresh)
+		return err
+	})
+	return response, err
 }
 
 func (a *AuthSvc) SignIn(req models.SignInReq) (*models.AuthResp, error) {
@@ -95,28 +79,17 @@ func (a *AuthSvc) SignIn(req models.SignInReq) (*models.AuthResp, error) {
 		return nil, fmt.Errorf("invalid credentials")
 	}
 
-	accessToken, err := a.jwtSvc.GenToken(int(user.ID), user.Email)
-	if err != nil {
-		return nil, err
-	}
-
-	refreshToken, err := a.jwtSvc.GenRefreshToken(int(user.ID))
-	if err != nil {
-		return nil, err
-	}
-
-	user.RefreshToken = refreshToken
-	user.RefreshTokenExpiry = time.Now().Add(7 * 24 * time.Hour)
-
-	if err := a.db.Save(&user).Error; err != nil {
-		return nil, err
-	}
-
-	return &models.AuthResp{
-		Token:        accessToken,
-		RefreshToken: refreshToken,
-		User:         user,
-	}, nil
+	var response *models.AuthResp
+	err := a.db.Transaction(func(tx *gorm.DB) error {
+		var lockedUser models.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&lockedUser, user.ID).Error; err != nil {
+			return err
+		}
+		var err error
+		response, err = a.issueSession(tx, lockedUser, req.RotateRefresh)
+		return err
+	})
+	return response, err
 }
 
 func (a *AuthSvc) GetUserByID(id int) (*models.User, error) {
@@ -222,42 +195,6 @@ func (a *AuthSvc) UpdatePhone(userID int, phone string) error {
 
 func (a *AuthSvc) VerifyPhone(userID int) error {
 	return a.db.Model(&models.User{}).Where("id = ?", userID).Update("phone_verified", true).Error
-}
-
-func (a *AuthSvc) ValidateRefreshToken(token string) (*Claims, error) {
-	claims, err := a.jwtSvc.ValidRefreshToken(token)
-	if err != nil {
-		return nil, err
-	}
-
-	var user models.User
-	if err := a.db.Where("id = ? AND refresh_token = ?", claims.UserID, token).First(&user).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			return nil, fmt.Errorf("refresh token not found or invalid")
-		}
-		return nil, err
-	}
-
-	if time.Now().After(user.RefreshTokenExpiry) {
-		return nil, fmt.Errorf("refresh token expired")
-	}
-
-	return claims, nil
-}
-
-func (a *AuthSvc) GenToken(userID int, email string) (string, error) {
-	return a.jwtSvc.GenToken(userID, email)
-}
-
-func (a *AuthSvc) GenRefreshToken(userID int) (string, error) {
-	return a.jwtSvc.GenRefreshToken(userID)
-}
-
-func (a *AuthSvc) Logout(userID int) error {
-	return a.db.Model(&models.User{}).Where("id = ?", userID).Updates(map[string]interface{}{
-		"refresh_token":        "",
-		"refresh_token_expiry": time.Time{},
-	}).Error
 }
 
 func (a *AuthSvc) GetDB() *gorm.DB {

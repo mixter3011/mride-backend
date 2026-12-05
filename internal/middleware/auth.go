@@ -35,6 +35,7 @@ func AuthMiddleware(jwtSvc *services.JWTSvc) gin.HandlerFunc {
 
 		c.Set("user_id", claims.UserID)
 		c.Set("email", claims.Email)
+		c.Set("session_id", claims.SessionID)
 		c.Next()
 	}
 }

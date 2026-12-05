@@ -49,11 +49,13 @@ type SignUpReq struct {
 	Password        string `json:"password" binding:"required,min=8"`
 	ConfirmPassword string `json:"confirm_password" binding:"required"`
 	Phone           string `json:"phone" binding:"required"`
+	RotateRefresh   bool   `json:"-"`
 }
 type SignInReq struct {
-	Email    string `json:"email" binding:"required,email"`
-	Password string `json:"password" binding:"required"`
-	Phone    string `json:"phone" binding:"required"`
+	Email         string `json:"email" binding:"required,email"`
+	Password      string `json:"password" binding:"required"`
+	Phone         string `json:"phone" binding:"required"`
+	RotateRefresh bool   `json:"-"`
 }
 type PhoneVerifyReq struct {
 	Phone string `json:"phone" binding:"required"`

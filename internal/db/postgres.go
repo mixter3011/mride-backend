@@ -5,6 +5,7 @@ import (
 	"mride-backend/internal/models"
 	"mride-backend/internal/services"
 	"os"
+	"time"
 
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -20,7 +21,9 @@ func New(dbUrl string) (*gorm.DB, error) {
 	}
 
 	db, err := gorm.Open(postgres.Open(dbUrl), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Info),
+		Logger: logger.New(log.Default(), logger.Config{
+			SlowThreshold: time.Second, LogLevel: logger.Warn, ParameterizedQueries: true,
+		}),
 	})
 	if err != nil {
 		return nil, err
@@ -56,6 +59,10 @@ func New(dbUrl string) (*gorm.DB, error) {
 	)
 	if err != nil {
 		log.Printf("AutoMigrate error: %v", err)
+		return nil, err
+	}
+
+	if err := applyMigrations(db); err != nil {
 		return nil, err
 	}
 
