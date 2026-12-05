@@ -94,10 +94,6 @@ func main() {
 	subscriptionChatSvc := services.NewSubscriptionChatSvc(database, webSocketSvc, notificationSvc)
 	fmt.Println("Subscription chat service created")
 
-	if err := rideSvc.CleanupExpiredRides(); err != nil {
-		log.Printf("Warning: Failed to cleanup expired rides: %v", err)
-	}
-
 	authHandler := handlers.NewAuthHandler(authSvc, otpSvc)
 	fmt.Println("Creating handlers...")
 	otpHandler := handlers.NewOTPHandler(otpSvc, authSvc)
@@ -295,6 +291,25 @@ func main() {
 		MaxHeaderBytes: 1 << 20,
 	}
 
+	lifecycleCtx, stopLifecycle := context.WithCancel(context.Background())
+	defer stopLifecycle()
+	lifecycleDone := make(chan struct{})
+	go func() {
+		defer close(lifecycleDone)
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for lifecycleCtx.Err() == nil {
+			if err := rideSvc.ReconcileRideLifecycle(lifecycleCtx, time.Now()); err != nil && lifecycleCtx.Err() == nil {
+				slog.Warn("ride lifecycle sweep failed", "error", err)
+			}
+			select {
+			case <-lifecycleCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+
 	go func() {
 		log.Printf("Server starting on port %s", cfg.Port)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -307,6 +322,8 @@ func main() {
 	<-quit
 	log.Println("Shutting down server...")
 
+	stopLifecycle()
+	<-lifecycleDone
 	webSocketSvc.Shutdown()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

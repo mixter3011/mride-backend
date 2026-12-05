@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -41,7 +42,9 @@ func TestRideHistory(t *testing.T) {
 	cancelled := ride(caller.ID, "cancelled", tied)
 	legacyExpired := ride(caller.ID, "active", now.Add(-2*time.Hour))
 	ride(caller.ID, "active", now.Add(time.Hour))
-	ride(caller.ID, "started", tied)
+	started := ride(caller.ID, "started", tied)
+	require.NoError(t, db.Model(&models.Ride{}).Where("id = ?", started).
+		Updates(map[string]any{"started_at": tied, "estimated_duration": 30}).Error)
 	joinedCompleted := ride(other.ID, "completed", tied)
 	membership(joinedCompleted, "completed")
 	membership(joinedCompleted, "completed")
@@ -57,7 +60,8 @@ func TestRideHistory(t *testing.T) {
 	require.NoError(t, err)
 	router := gin.New()
 	protected := router.Group("/", middleware.AuthMiddleware(jwt))
-	protected.GET("/rides/history", NewRideHistoryHandler(services.NewRideSvc(db, nil, nil)))
+	service := services.NewRideSvc(db, nil, nil)
+	protected.GET("/rides/history", NewRideHistoryHandler(service))
 
 	get := func(query, bearer string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, "/rides/history?"+query, nil)
@@ -114,4 +118,10 @@ func TestRideHistory(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, get(query, token).Code, query)
 	}
 	require.Equal(t, http.StatusUnauthorized, get("role=created", "").Code)
+
+	require.NoError(t, service.ReconcileRideLifecycle(context.Background(), now))
+	require.Equal(t, []item{
+		{started, "completed", tied.UTC().Format(time.RFC3339)},
+		{completed, "completed", tied.UTC().Format(time.RFC3339)},
+	}, fetch("role=created&status=completed").Rides)
 }

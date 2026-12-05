@@ -23,7 +23,9 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T04b | Add hashed refresh-token families with an additive migration and wire rotation, reuse detection, and revocation into auth endpoints including `/auth/logout-all` | [ ] | T04a | Rotation returns a replacement, reuse revokes its family, other families stay independent, and current mobile builds have a compatible transition |
 | T04c | Add `GET /me`, HTTP 401 codes `token_expired` and `token_invalid`, and issue approximately 15-minute access tokens | [ ] | T04b | HTTP tests cover both 401 codes and the existing-client refresh flow |
 | T04d | Close WebSockets with code 4401 when their access token expires | [ ] | T04c | An authenticated connection closes at expiry and reconnects with a refreshed access token |
-| T05 | Ride lifecycle: status enum (scheduled, in_progress, completed, cancelled, expired) + background job that expires/completes past rides. Do not implement tracking | [ ] | T00 | Migration up/down; job test with fake clock |
+| T05 | Ride lifecycle (T05a–T05b) | [~] | T00 | Migration up/down and worker tests with a fake clock |
+| T05a | Run a recurring worker that expires unstarted rides and completes overdue started rides | [x] | T00 | Fake-clock tests cover boundaries, batch processing, and repeat runs. Completed rides appear in history |
+| T05b | Add reversible enum storage for scheduled, in_progress, completed, cancelled, and expired | [ ] | T05a | Numbered additive up/down migration with indexed lifecycle reads and a compatibility path for existing rows and mobile status fields |
 | T06 | Email guardrail: exact-domain check from env, applied before sending any OTP and on signup/login/reset; unique normalised email; OTP audit (hashed, 10 min, 5 attempts, resend limits, single use); `last_verified_at` + `REVERIFY_DAYS`; staging-only exact-address `TEST_EMAIL_ALLOWLIST` (ignored when `ENV=production`) | [ ] | T04 | Tests: lookalike domains rejected (`x@mriu.edu.in.evil.com`, subdomains), allowlist ignored in production; script lists legacy non-conforming accounts without deleting them |
 | T07 | Avatars (upload only): columns `avatar_key`, `avatar_source` (`upload`/`none`), `avatar_updated_at`; presigned upload (<=2 MB, jpeg/png/webp) that requires an authenticated session — the sign-up flow is signup -> OTP verify -> session issued -> optional photo step, so no unauthenticated uploads; confirm step (verify object exists, sniff real type, strip EXIF, resize 256x256 WebP, versioned key `avatars/{user}/{timestamp}.webp`, delete raw upload); `DELETE /me/avatar`; computed `avatar_url` (CloudFront URL) in `/me` and every user payload (chat list, ride cards, passengers); null means initials; upload rate limit (e.g. 5/hour/user); optional env flag `AVATAR_REQUIRED` (default false) that makes join/create ride return 403 `avatar_required` when no photo | [ ] | T04 | Tests with a mocked S3 client: oversized and wrong-type rejected, unauthenticated upload rejected, EXIF stripped, old object cleaned up on replace, `/me` returns `avatar_url`; client contract entries added |
 | T08 | ON HOLD: Google-based avatar sources (Workspace directory via service account, Google ID-token import, Gravatar). Waiting for the university to approve domain-wide delegation. Do not start. | [-] | T07 | — |
@@ -49,6 +51,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T02] GET `/rides/nearby` — the caller's upcoming rides appear first, even if full or outside the search area. They include `my_role` (`driver` or `passenger`) and `my_status` (currently `active`). The fields are omitted for other rides. Breaking? No. Flutter may use the fields to identify existing rides.
 - [T03] GET `/rides/history` — new authenticated history endpoint. Breaking? No. To show history, Flutter sends `role=created` or `role=joined`, reads `data.rides`, and passes a nonempty `data.next_cursor` with the same role and status to retrieve the next page.
 - [T04a] Protected HTTP routes and GET `/ws` use access tokens. POST `/auth/refresh` uses refresh tokens. Existing paths, response bodies, and token lifetimes are unchanged. Flutter should continue sending each credential to its intended endpoint.
+- [T05a] A ride may expire or complete during a background sweep. GET `/rides/active` stops listing completed rides, and GET `/rides/history` includes them. Existing clients continue to receive the same status values and response fields.
 
 ## T01a probe examples
 
@@ -132,6 +135,17 @@ curl -i -H 'Content-Type: application/json' \
 
 The profile calls return 200 for a valid access token and 401 for a refresh token. A current refresh token belongs in the refresh request body. For a WebSocket handshake, use the access token with the T01c example.
 
+## T05a lifecycle examples
+
+```sh
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  "${API_BASE_URL}/rides/history?role=created&status=completed"
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/rides/active"
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/ride/${RIDE_ID}/progress"
+```
+
+The worker runs at startup and every minute. It expires unstarted rides past departure and completes started rides once the recorded estimate has elapsed. A started ride needs a start time and an estimated duration from 1 to 600 minutes to complete automatically.
+
 ## Open questions / blockers
 <!-- Agent records blockers here with the exact question. -->
 
@@ -141,6 +155,14 @@ The profile calls return 200 for a valid access token and 401 for a refresh toke
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-06 — T05a — done
+- Symptom and reproduction: With the old startup cleanup, the fake-clock regression left an overdue ride in `started`. In the loopback fixture, the completed-history curl above returned 200 with only completed ride 1 before a sweep. After the sweep the same request returned 200 with completed rides 5 and 1.
+- Root cause and side at fault: The backend expired rides only once at startup. Only the manual completion route could transition a started ride to completed.
+- Fix and regression: The worker runs immediately and every minute, processes rides in batches, and stops on server shutdown. A guarded transaction updates the completed ride and its active passenger memberships, then sends the existing completion notification. Repeat sweeps skip rides already processed, stale estimates are rechecked, and automatic completion retains stored chat messages.
+- Files touched: `cmd/server/main.go`, `internal/services/ride.go`, `internal/services/ride_lifecycle.go`, `internal/services/ride_lifecycle_test.go`, `internal/handlers/ride_history_test.go`, `openapi.yaml`, and this file.
+- Verification: Build, vet, and the race-enabled Go suite passed, with five existing skips. The fake-clock, batch, stale-estimate, and authenticated history tests passed. The OpenAPI YAML parsed successfully.
+- Next session should know: T05b still needs the numbered enum migration and a mapping for legacy `active` and `started` values. T05a introduced no schema or environment changes. No tracking was added.
 
 ### 2026-12-06 — T04a — done
 - Symptom and reproduction: In a local Gin fixture, `GET /auth/profile` with a refresh credential in the Bearer header returned 200 before the change. The same curl request returned 401 after the change. The curl fixture used a disposable test key and database.

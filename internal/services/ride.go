@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"mride-backend/internal/models"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type RideSvc struct {
@@ -339,6 +341,14 @@ func (r *RideSvc) JoinRide(userID, rideID uint) error {
 	}
 
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		var current models.Ride
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("status").First(&current, rideID).Error; err != nil {
+			return err
+		}
+		if current.Status != "active" {
+			return fmt.Errorf("ride is not active")
+		}
 		if err := tx.Create(&passenger).Error; err != nil {
 			return err
 		}
@@ -402,8 +412,12 @@ func (r *RideSvc) LeaveRide(userID, rideID uint) error {
 	}
 
 	return r.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Delete(&passenger).Error; err != nil {
-			return err
+		result := tx.Where("status = ?", "active").Delete(&passenger)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return fmt.Errorf("you have not joined this ride")
 		}
 
 		var user models.User
@@ -614,12 +628,16 @@ func (r *RideSvc) StartRide(userID, rideID uint, req models.StartRideReq) error 
 	now := time.Now()
 
 	return r.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&ride).Updates(map[string]interface{}{
+		result := tx.Model(&ride).Where("status = ? AND started_at IS NULL", "active").Updates(map[string]interface{}{
 			"status":             "started",
 			"started_at":         &now,
 			"estimated_duration": req.EstimatedDuration,
-		}).Error; err != nil {
-			return err
+		})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return fmt.Errorf("ride is not in active state")
 		}
 
 		var passengers []models.RidePassenger
@@ -660,39 +678,14 @@ func (r *RideSvc) CompleteRide(userID, rideID uint) error {
 		return fmt.Errorf("ride has already been completed")
 	}
 
-	now := time.Now()
-
-	return r.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("ride_id = ?", rideID).Delete(&models.RideChat{}).Error; err != nil {
-			return err
-		}
-
-		if err := tx.Model(&ride).Updates(map[string]interface{}{
-			"status":       "completed",
-			"completed_at": &now,
-		}).Error; err != nil {
-			return err
-		}
-
-		var passengers []models.RidePassenger
-		if err := tx.Where("ride_id = ? AND status = ?", rideID, "active").Find(&passengers).Error; err != nil {
-			return err
-		}
-
-		if err := tx.Model(&models.RidePassenger{}).Where("ride_id = ?", rideID).Update("status", "completed").Error; err != nil {
-			return err
-		}
-
-		if r.notificationSvc != nil {
-			for _, passenger := range passengers {
-				if err := r.notificationSvc.CreateRideCompletedNotification(passenger.PassengerID, rideID, userID); err != nil {
-					log.Printf("Failed to create ride completed notification: %v", err)
-				}
-			}
-		}
-
-		return nil
-	})
+	changed, err := r.completeRide(context.Background(), ride, time.Now(), false)
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return fmt.Errorf("ride must be started before it can be completed")
+	}
+	return nil
 }
 
 func (r *RideSvc) GetRideProgress(rideID uint) (*models.RideProgressResp, error) {
@@ -781,8 +774,5 @@ func (r *RideSvc) GetActiveRidesForUser(userID uint) ([]models.RideProgressResp,
 }
 
 func (r *RideSvc) CleanupExpiredRides() error {
-	now := time.Now()
-	return r.db.Model(&models.Ride{}).
-		Where("departure_time < ? AND status = ?", now, "active").
-		Update("status", "expired").Error
+	return r.expireUnstartedRides(context.Background(), time.Now())
 }

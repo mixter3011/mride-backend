@@ -141,7 +141,8 @@ paths:
       description: >
         Returns retained completed, cancelled, and expired rides ordered by departure
         time and then ride ID, both descending. Past active or scheduled rides are
-        reported as expired.
+        reported as expired. The lifecycle worker completes started rides when their
+        estimated duration has elapsed, making them available under completed history.
       security:
         - bearerAuth: []
       parameters:
