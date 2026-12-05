@@ -18,11 +18,11 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T01d | Configure body limits, centralize CORS, and rate-limit `/auth/*` | [x] | T01b | Tests cover oversized bodies, CORS behavior, and auth request throttling |
 | T02 | Bug: joined ride missing in home nearby card. Home/nearby returns the user's own upcoming rides first with `my_role` and `my_status`, never filtered by radius or seats | [x] | T00 | Integration test: user who joined a full ride sees it; response includes `my_role` |
 | T03 | Bug: history shows no past rides. `GET /rides/history?role=created\|joined&status=&cursor=&limit=` with cursor pagination, newest first | [x] | T00 | Tests cover both roles, completed/cancelled/expired, pagination |
-| T04 | Login persistence (T04a–T04d) | [~] | T00 | Tests: refresh rotation, reuse revokes family, expired vs invalid codes; triage report states which side was at fault |
+| T04 | Login persistence (T04a–T04d) | [x] | T00 | Tests: refresh rotation, reuse revokes family, expired vs invalid codes; triage report states which side was at fault |
 | T04a | Require a persistent signing key and separate access and refresh JWT validation | [x] | T00 | Existing signed tokens work for their intended use, refresh tokens cannot authenticate API/WS requests, and validation distinguishes expired and invalid tokens |
 | T04b | Add hashed refresh-token families with an additive migration and wire rotation, reuse detection, and revocation into auth endpoints including `/auth/logout-all` | [x] | T04a | Rotation returns a replacement, reuse revokes its family, other families stay independent, and current mobile builds have a compatible transition |
 | T04c | Add `GET /me`, HTTP 401 codes `token_expired` and `token_invalid`, and issue approximately 15-minute access tokens | [x] | T04b | HTTP tests cover both 401 codes and the existing-client refresh flow |
-| T04d | Close WebSockets with code 4401 when their access token expires | [ ] | T04c | An authenticated connection closes at expiry and reconnects with a refreshed access token |
+| T04d | Close WebSockets with code 4401 when their access token expires | [x] | T04c | An authenticated connection closes at expiry and reconnects with a refreshed access token |
 | T05 | Ride lifecycle (T05a–T05b) | [~] | T00 | Migration up/down and worker tests with a fake clock |
 | T05a | Run a recurring worker that expires unstarted rides and completes overdue started rides | [x] | T00 | Fake-clock tests cover boundaries, batch processing, and repeat runs. Completed rides appear in history |
 | T05b | Add reversible enum storage for scheduled, in_progress, completed, cancelled, and expired | [ ] | T05a | Numbered additive up/down migration with indexed lifecycle reads and a compatibility path for existing rows and mobile status fields |
@@ -53,6 +53,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T04a] Protected HTTP routes and GET `/ws` use access tokens. POST `/auth/refresh` uses refresh tokens. Existing paths, response bodies, and token lifetimes are unchanged. Flutter should continue sending each credential to its intended endpoint.
 - [T04b] POST `/auth/signup`, `/auth/signin`, and `/auth/refresh` accept optional `X-Refresh-Rotation: 1`. A rotation-aware client must replace its saved tokens together after each refresh and serialize refresh calls. Older clients can omit the header and continue using a reusable refresh token. POST `/auth/logout` revokes the caller's family. POST `/auth/logout-all` revokes the caller's refresh families across devices.
 - [T04c] GET `/me` returns the signed-in profile. Its 401 uses `error.code`. Existing routes keep the string `error` and add `code` plus `X-Auth-Error-Code`. On `token_expired`, a rotation-aware client can refresh once and retry. Rotating sessions use 15-minute access tokens. Older clients retain the original 24-hour lifetime until they opt in.
+- [T04d] GET `/ws` closes an upgraded connection at access-token expiry with code 4401. Flutter can refresh once and reconnect with the new access token. A revoked family cannot open another socket.
 - [T05a] A ride may expire or complete during a background sweep. GET `/rides/active` stops listing completed rides, and GET `/rides/history` includes them. Existing clients continue to receive the same status values and response fields.
 
 ## T01a probe examples
@@ -161,6 +162,10 @@ curl -i -H "Authorization: Bearer ${EXPIRED_ACCESS_TOKEN}" "${API_BASE_URL}/me"
 
 The second request returns 401 with `error.code=token_expired`. Malformed or revoked credentials return `token_invalid`.
 
+## T04d WebSocket expiry check
+
+Use the T01c curl handshake example with a valid access token, then repeat it with an expired token to see the handshake return 401 with `code=token_expired`. To observe 4401 on an already-open connection, keep a WebSocket client connected until the signed access-token expiry. Refresh and reconnect with the replacement access token.
+
 ## T05a lifecycle examples
 
 ```sh
@@ -181,6 +186,12 @@ The worker runs at startup and every minute. It expires unstarted rides past dep
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-06 — T04d — done
+- Done: Shared middleware validates all existing WebSocket credential transports, rejects revoked sessions at handshake, and passes the signed expiry to the connection. The write pump closes with code 4401 when that instant arrives.
+- Verification: The loopback integration test observed close 4401, rotated the refresh token, reconnected, and received an application message on the replacement WebSocket.
+- Files touched: Server route registration, WebSocket middleware, handler, service, and tests, OpenAPI, and task notes.
+- Next session should know: An already-open socket runs until its signed expiry. Revocation blocks later handshakes.
 
 ### 2026-12-06 — T04c — done
 - Done: Added `GET /me`, distinct HTTP 401 codes, 15-minute access JWTs for rotating families, and a revocation check for family-bound HTTP access tokens. Legacy tokens without a family ID remain valid until their signed expiry.

@@ -36,7 +36,7 @@ func (h *WebSocketHandler) HandleWebSocket(c *gin.Context) {
 		return
 	}
 
-	h.webSocketSvc.HandleConnection(c.Writer, c.Request, userID, c.ClientIP())
+	h.webSocketSvc.HandleConnection(c.Writer, c.Request, userID, c.ClientIP(), c.GetTime("access_token_expires_at"))
 }
 
 func (h *WebSocketHandler) GetOnlineUsers(c *gin.Context) {

@@ -45,7 +45,7 @@ func TestWebSocketReconnectOnFreshSchema(t *testing.T) {
 	defer ws.Shutdown()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ws.HandleConnection(w, r, 1, r.URL.Query().Get("fixture_ip"))
+		ws.HandleConnection(w, r, 1, r.URL.Query().Get("fixture_ip"), time.Time{})
 	}))
 	defer server.Close()
 	endpoint := "ws" + strings.TrimPrefix(server.URL, "http")

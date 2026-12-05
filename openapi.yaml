@@ -302,13 +302,15 @@ paths:
         Traefik forwards WebSocket upgrades without rewriting the handshake.
         The API sends protocol ping frames every 54 seconds.
         Existing token transport via the WebSocket subprotocol or query parameter is also supported.
+        At access-token expiry, the API closes the connection with WebSocket code 4401.
+        Refresh the session and reconnect with a new access token.
       security:
         - bearerAuth: []
       responses:
         '101':
           description: WebSocket handshake accepted.
         '401':
-          description: Missing or invalid token.
+          $ref: '#/components/responses/LegacyAuthFailure'
         '429':
           description: Too many connection attempts.
 components:

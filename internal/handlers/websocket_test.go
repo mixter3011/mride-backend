@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -8,14 +9,87 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"mride-backend/internal/middleware"
+	"mride-backend/internal/models"
+	"mride-backend/internal/services"
+	"mride-backend/internal/testutils"
 
 	"github.com/gin-gonic/gin"
+	jwtlib "github.com/golang-jwt/jwt/v5"
+	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/bcrypt"
 )
 
+func TestWebSocketExpiresAndReconnectsAfterRefresh(t *testing.T) {
+	db := testutils.SetupTestDB(t, &models.User{}, &models.AuthRefreshFamily{}, &models.AuthRefreshToken{})
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	password, err := bcrypt.GenerateFromPassword([]byte("fixture-password"), bcrypt.MinCost)
+	require.NoError(t, err)
+	user := models.User{Email: "socket@example.test", PasswordHash: string(password)}
+	require.NoError(t, db.Create(&user).Error)
+	const signingKey = "socket-fixture-key"
+	jwt := services.NewJWTSvc(signingKey, db)
+	auth := services.NewAuthSvc(db, jwt)
+	session, err := auth.SignIn(models.SignInReq{Email: user.Email, Password: "fixture-password", RotateRefresh: true})
+	require.NoError(t, err)
+	claims, err := jwt.ValidToken(session.Token)
+	require.NoError(t, err)
+	ws := services.NewWebSocketSvc(db)
+	defer ws.Shutdown()
+	router := gin.New()
+	router.GET("/ws", middleware.WebSocketAuthMiddleware(jwt), NewWebSocketHandler(ws, jwt).HandleWebSocket)
+	server := httptest.NewServer(router)
+	defer server.Close()
+
+	expiry := time.Now().Add(7 * time.Second)
+	claims.ExpiresAt = jwtlib.NewNumericDate(expiry)
+	short, err := jwtlib.NewWithClaims(jwtlib.SigningMethodHS256, claims).SignedString([]byte(signingKey))
+	require.NoError(t, err)
+	endpoint := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws"
+	dial := func(token string, viaSubprotocol bool) *websocket.Conn {
+		t.Helper()
+		dialer := *websocket.DefaultDialer
+		headers := http.Header{"Authorization": {"Bearer " + token}}
+		if viaSubprotocol {
+			headers = nil
+			dialer.Subprotocols = []string{"access_token", "access_token." + token}
+		}
+		socket, _, err := dialer.Dial(endpoint, headers)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = socket.Close() })
+		if viaSubprotocol {
+			require.Equal(t, "access_token", socket.Subprotocol())
+		}
+		require.NoError(t, socket.SetReadDeadline(time.Now().Add(12*time.Second)))
+		var welcome services.WSMessage
+		require.NoError(t, socket.ReadJSON(&welcome))
+		require.Equal(t, "connected", welcome.Type)
+		return socket
+	}
+	initial := dial(short, true)
+	_, _, err = initial.ReadMessage()
+	require.True(t, websocket.IsCloseError(err, 4401), "expected websocket close 4401, got %v", err)
+
+	replacement, err := auth.Refresh(context.Background(), session.RefreshToken, true)
+	require.NoError(t, err)
+	require.NotEqual(t, session.RefreshToken, replacement.RefreshToken)
+	fresh := dial(replacement.Token, false)
+	require.NoError(t, ws.SendToUser(int(user.ID), services.WSMessage{Type: "fixture"}))
+	var message services.WSMessage
+	require.NoError(t, fresh.ReadJSON(&message))
+	require.Equal(t, "fixture", message.Type)
+}
+
 type WebSocketSvcInterface interface {
-	HandleConnection(w http.ResponseWriter, r *http.Request, userID int, clientIP string)
+	HandleConnection(w http.ResponseWriter, r *http.Request, userID int, clientIP string, expiresAt time.Time)
 	GetOnlineUsers() []interface{}
 	GetOnlineUsersFromDB() ([]interface{}, error)
 	GetUserConnectionHistory(userID, limit int) ([]interface{}, error)
@@ -31,8 +105,8 @@ type MockWebSocketSvc struct {
 	mock.Mock
 }
 
-func (m *MockWebSocketSvc) HandleConnection(w http.ResponseWriter, r *http.Request, userID int, clientIP string) {
-	m.Called(w, r, userID, clientIP)
+func (m *MockWebSocketSvc) HandleConnection(w http.ResponseWriter, r *http.Request, userID int, clientIP string, expiresAt time.Time) {
+	m.Called(w, r, userID, clientIP, expiresAt)
 }
 
 func (m *MockWebSocketSvc) GetOnlineUsers() []interface{} {
@@ -127,7 +201,7 @@ func (h *TestWebSocketHandler) HandleWebSocket(c *gin.Context) {
 		c.Header("Sec-WebSocket-Protocol", "access_token")
 	}
 
-	h.webSocketSvc.HandleConnection(c.Writer, c.Request, userID, c.ClientIP())
+	h.webSocketSvc.HandleConnection(c.Writer, c.Request, userID, c.ClientIP(), time.Time{})
 }
 
 func (h *TestWebSocketHandler) GetOnlineUsers(c *gin.Context) {
@@ -244,7 +318,7 @@ func TestHandleWebSocket_AuthHeader_Success(t *testing.T) {
 
 	claims := &Claims{UserID: 123}
 	mockJWTSvc.On("ValidToken", "valid-token").Return(claims, nil)
-	mockWebSocketSvc.On("HandleConnection", mock.Anything, mock.Anything, 123, mock.AnythingOfType("string")).Return()
+	mockWebSocketSvc.On("HandleConnection", mock.Anything, mock.Anything, 123, mock.AnythingOfType("string"), mock.AnythingOfType("time.Time")).Return()
 
 	w := httptest.NewRecorder()
 	req, _ := http.NewRequest("GET", "/ws", nil)
@@ -261,7 +335,7 @@ func TestHandleWebSocket_WebSocketProtocol_Success(t *testing.T) {
 
 	claims := &Claims{UserID: 456}
 	mockJWTSvc.On("ValidToken", "protocol-token").Return(claims, nil)
-	mockWebSocketSvc.On("HandleConnection", mock.Anything, mock.Anything, 456, mock.AnythingOfType("string")).Return()
+	mockWebSocketSvc.On("HandleConnection", mock.Anything, mock.Anything, 456, mock.AnythingOfType("string"), mock.AnythingOfType("time.Time")).Return()
 
 	w := httptest.NewRecorder()
 	req, _ := http.NewRequest("GET", "/ws", nil)

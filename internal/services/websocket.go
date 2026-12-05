@@ -61,6 +61,7 @@ type Client struct {
 	lastPong     time.Time
 	ip           string
 	connectedAt  time.Time
+	expiresAt    time.Time
 }
 
 type WSMessage struct {
@@ -71,11 +72,12 @@ type WSMessage struct {
 }
 
 const (
-	writeWait      = 10 * time.Second
-	pongWait       = 60 * time.Second
-	pingPeriod     = (pongWait * 9) / 10
-	maxMessageSize = 512
-	rateLimit      = 5 * time.Second
+	writeWait         = 10 * time.Second
+	pongWait          = 60 * time.Second
+	pingPeriod        = (pongWait * 9) / 10
+	maxMessageSize    = 512
+	rateLimit         = 5 * time.Second
+	closeTokenExpired = 4401
 )
 
 func NewWebSocketSvc(db *gorm.DB) *WebSocketSvc {
@@ -116,12 +118,12 @@ func NewWebSocketSvc(db *gorm.DB) *WebSocketSvc {
 			ReadBufferSize:   1024,
 			WriteBufferSize:  1024,
 			HandshakeTimeout: 10 * time.Second,
-			Subprotocols:     []string{},
+			Subprotocols:     []string{"access_token"},
 		},
 	}
 }
 
-func (ws *WebSocketSvc) HandleConnection(w http.ResponseWriter, r *http.Request, userID int, clientIP string) {
+func (ws *WebSocketSvc) HandleConnection(w http.ResponseWriter, r *http.Request, userID int, clientIP string, expiresAt time.Time) {
 	log.Printf("[DEBUG] WebSocket connection attempt from user %d, IP %s", userID, clientIP)
 
 	if !ws.checkRateLimit(clientIP) {
@@ -187,6 +189,7 @@ func (ws *WebSocketSvc) HandleConnection(w http.ResponseWriter, r *http.Request,
 		lastPong:     now,
 		ip:           clientIP,
 		connectedAt:  now,
+		expiresAt:    expiresAt,
 	}
 
 	log.Printf("[INFO] User %d connected via WebSocket from IP %s", userID, clientIP)
@@ -325,7 +328,7 @@ func (c *Client) readPump(ws *WebSocketSvc) {
 				return
 			}
 
-			log.Printf("[INFO] Message from user %d (IP: %s): %s", c.userID, c.ip, string(message))
+			log.Printf("[INFO] WebSocket message received from user %d (%d bytes)", c.userID, len(message))
 		}
 	}
 }
@@ -333,6 +336,12 @@ func (c *Client) readPump(ws *WebSocketSvc) {
 func (c *Client) writePump(ws *WebSocketSvc) {
 	log.Printf("[DEBUG] Starting writePump for user %d", c.userID)
 	ticker := time.NewTicker(pingPeriod)
+	var expiry <-chan time.Time
+	if !c.expiresAt.IsZero() {
+		timer := time.NewTimer(time.Until(c.expiresAt))
+		defer timer.Stop()
+		expiry = timer.C
+	}
 	defer func() {
 		log.Printf("[DEBUG] writePump ending for user %d", c.userID)
 		ticker.Stop()
@@ -343,6 +352,10 @@ func (c *Client) writePump(ws *WebSocketSvc) {
 		select {
 		case <-c.ctx.Done():
 			log.Printf("[DEBUG] Context done in writePump for user %d", c.userID)
+			return
+		case <-expiry:
+			_ = c.conn.WriteControl(websocket.CloseMessage,
+				websocket.FormatCloseMessage(closeTokenExpired, "access token expired"), time.Now().Add(writeWait))
 			return
 		case message, ok := <-c.send:
 			if err := c.conn.SetWriteDeadline(time.Now().Add(writeWait)); err != nil {

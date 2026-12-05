@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -236,53 +235,7 @@ func main() {
 		protected.POST("/ws/cleanup", webSocketHandler.CleanupStaleConnections)
 	}
 
-	r.GET("/ws", func(c *gin.Context) {
-		var token string
-		var userID int
-		var email string
-
-		token = c.Query("token")
-
-		if token == "" {
-			protocols := c.GetHeader("Sec-WebSocket-Protocol")
-			if protocols != "" {
-				parts := strings.Split(protocols, ", ")
-				for _, part := range parts {
-					if strings.HasPrefix(part, "access_token.") {
-						token = strings.TrimPrefix(part, "access_token.")
-						c.Header("Sec-WebSocket-Protocol", "access_token")
-						break
-					}
-				}
-			}
-		}
-
-		if token == "" {
-			authHeader := c.GetHeader("Authorization")
-			if authHeader != "" && strings.HasPrefix(authHeader, "Bearer ") {
-				token = strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
-			}
-		}
-
-		if token == "" {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Authentication required"})
-			return
-		}
-
-		claims, err := jwtSvc.ValidToken(token)
-		if err != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token"})
-			return
-		}
-
-		userID = claims.UserID
-		email = claims.Email
-
-		c.Set("user_id", userID)
-		c.Set("email", email)
-
-		webSocketHandler.HandleWebSocket(c)
-	})
+	r.GET("/ws", middleware.WebSocketAuthMiddleware(jwtSvc), webSocketHandler.HandleWebSocket)
 
 	srv := &http.Server{
 		Addr:           ":" + cfg.Port,

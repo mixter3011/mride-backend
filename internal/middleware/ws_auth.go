@@ -1,39 +1,44 @@
 package middleware
 
 import (
-	"net/http"
 	"strings"
 
 	"mride-backend/internal/services"
-	"mride-backend/internal/utils"
 
 	"github.com/gin-gonic/gin"
 )
 
 func WebSocketAuthMiddleware(jwtSvc *services.JWTSvc) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		token := ""
-
-		authHeader := c.GetHeader("Authorization")
-		if strings.HasPrefix(authHeader, "Bearer ") {
-			token = strings.TrimPrefix(authHeader, "Bearer ")
+		token := c.Query("token")
+		if token == "" {
+			for _, part := range strings.Split(c.GetHeader("Sec-WebSocket-Protocol"), ",") {
+				if value, ok := strings.CutPrefix(strings.TrimSpace(part), "access_token."); ok && value != "" {
+					token = value
+					break
+				}
+			}
+		}
+		if token == "" {
+			if value, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer "); ok {
+				token = strings.TrimSpace(value)
+			}
 		}
 
 		if token == "" {
-			utils.ErrJSON(c, http.StatusUnauthorized, "Missing auth token")
-			c.Abort()
+			WriteAuthFailure(c, services.ErrTokenInvalid, "Authentication required")
 			return
 		}
 
-		claims, err := jwtSvc.ValidToken(token)
+		claims, err := jwtSvc.ValidateAccess(c.Request.Context(), token)
 		if err != nil {
-			utils.ErrJSON(c, http.StatusUnauthorized, "Invalid token")
-			c.Abort()
+			WriteAuthFailure(c, err, "Invalid token")
 			return
 		}
 
 		c.Set("user_id", claims.UserID)
 		c.Set("email", claims.Email)
+		c.Set("access_token_expires_at", claims.ExpiresAt.Time)
 		c.Next()
 	}
 }
