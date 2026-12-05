@@ -1,0 +1,68 @@
+openapi: 3.0.3
+info:
+  title: MRIDE API
+  version: 1.0.0
+paths:
+  /healthz:
+    get:
+      summary: Check API process liveness
+      responses:
+        '200':
+          description: The API process is serving HTTP requests.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProbeStatus'
+              example:
+                status: ok
+    head:
+      summary: Check API process liveness by status code
+      responses:
+        '200':
+          description: The API process is serving HTTP requests.
+  /readyz:
+    get:
+      summary: Check API database readiness
+      responses:
+        '200':
+          description: The database accepted a ping within the readiness deadline.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProbeStatus'
+              example:
+                status: ready
+        '503':
+          description: The database is unavailable.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error:
+                    type: object
+                    required: [code, message]
+                    properties:
+                      code:
+                        type: string
+                        enum: [database_unavailable]
+                      message:
+                        type: string
+                        example: Database is unavailable
+    head:
+      summary: Check API database readiness by status code
+      responses:
+        '200':
+          description: The database accepted a ping within the readiness deadline.
+        '503':
+          description: The database is unavailable.
+components:
+  schemas:
+    ProbeStatus:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, ready]

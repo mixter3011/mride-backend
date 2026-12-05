@@ -114,6 +114,9 @@ func main() {
 	r.Use(gin.Recovery())
 	r.Use(middleware.CORSMiddleware())
 	r.Use(middleware.SecurityHeaders())
+
+	handlers.RegisterHealthProbes(r, sqlDB.PingContext)
+
 	r.Use(middleware.RateLimitMiddleware())
 
 	r.GET("/health", func(c *gin.Context) {

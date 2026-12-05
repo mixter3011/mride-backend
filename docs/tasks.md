@@ -11,7 +11,11 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | ID | Task | Status | Depends on | Acceptance criteria |
 |----|------|--------|-----------|---------------------|
 | T00 | Repo recon: write `docs/architecture.md` (<=15 lines: framework, DB access, auth/OTP, rides/passengers/chat/notifications model, WebSocket auth, Traefik config, FCM) | [~] | - | File exists, accurate, lists unknowns |
-| T01 | Traefik/proxy: trusted proxy IPs and real client IP, `/healthz` + `/readyz`, WS upgrade works, no compress on WS/SSE, body limits, one place for CORS, rate-limit middleware on `/auth/*` | [ ] | T00 | Final labels/dynamic config committed; curl shows real client IP in logs; WS stays open > proxy idle timeout with heartbeats |
+| T01 | Traefik/proxy hardening (T01a–T01d) | [~] | T00 | Final labels/dynamic config committed; curl shows real client IP in logs; WS stays open > proxy idle timeout with heartbeats |
+| T01a | Add HTTP liveness and database readiness probes | [x] | T00 | `GET` and `HEAD` return 200 for liveness; readiness returns 200 or 503 based on a bounded DB ping; route tests and API documentation |
+| T01b | Configure trusted proxy IPs and real client IP logging | [ ] | T01a | Curl through Traefik shows the actual client IP in logs |
+| T01c | Configure WebSocket upgrade and compression exclusions for WS/SSE | [ ] | T01b | Commit final Traefik config; WebSocket stays open beyond the proxy idle interval with heartbeats |
+| T01d | Configure body limits, centralize CORS, and rate-limit `/auth/*` | [ ] | T01b | Tests cover oversized bodies, CORS behavior, and auth request throttling |
 | T02 | Bug: joined ride missing in home nearby card. Home/nearby returns the user's own upcoming rides first with `my_role` and `my_status`, never filtered by radius or seats | [ ] | T00 | Integration test: user who joined a full ride sees it; response includes `my_role` |
 | T03 | Bug: history shows no past rides. `GET /rides/history?role=created\|joined&status=&cursor=&limit=` with cursor pagination, newest first | [ ] | T00 | Tests cover both roles, completed/cancelled/expired, pagination |
 | T04 | Bug: login persistence. Access token (~15 min) + rotating refresh token (hashed in DB, family reuse detection), `/auth/refresh`, `/auth/logout`, `/auth/logout-all`, `GET /me`, 401 codes `token_expired`/`token_invalid`, stable JWT secret, WS closes with code 4401 on expiry | [ ] | T00 | Tests: refresh rotation, reuse revokes family, expired vs invalid codes; triage report states which side was at fault |
@@ -35,6 +39,19 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 ## Client contract changes (agent appends as it goes)
 <!-- Format: [T##] METHOD /path — what changed — breaking? yes/no — what the Flutter app must do -->
 
+- [T01a] GET/HEAD `/healthz`, `/readyz` — added unauthenticated probes for process liveness and database readiness — breaking? no — no Flutter change is required.
+
+## T01a probe examples
+
+For a running local API:
+
+```sh
+curl -i http://localhost:8080/healthz
+curl -I http://localhost:8080/healthz
+curl -i http://localhost:8080/readyz
+curl -I http://localhost:8080/readyz
+```
+
 ## Open questions / blockers
 <!-- Agent records blockers here with the exact question. -->
 
@@ -44,6 +61,13 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-05 — T01a — done
+- Done: Added unauthenticated liveness and readiness routes with Gin route tests and an OpenAPI description. Both probes bypass the API rate limiter. Readiness uses a request-scoped database ping with a two-second timeout. Docker and deployment checks still use `/health`.
+- Files touched: `cmd/server/main.go`, `internal/handlers/health.go`, `internal/handlers/health_test.go`, `openapi.yaml`, `docs/tasks.md`.
+- Verification: Build, vet, and the race-enabled suite passed, with five existing skips. The sandboxed suite first failed because `TestGetCoordinates_Success` could not bind a loopback port. The authorized rerun passed that test and `TestHealthProbes`.
+- Next session should know: The local Docker daemon was unavailable, so verification through Traefik is pending in the remaining T01 subtasks.
+- Open questions: What proxy addresses or CIDRs are approved for the deployed Traefik network?
 
 ### 2026-12-05 — T00 — partial
 - Done: Documented the architecture and recorded the build and test commands from CI. Marked missing workflow commands as NOT FOUND.
