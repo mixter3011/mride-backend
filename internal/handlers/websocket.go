@@ -36,7 +36,7 @@ func (h *WebSocketHandler) HandleWebSocket(c *gin.Context) {
 		return
 	}
 
-	h.webSocketSvc.HandleConnection(c.Writer, c.Request, userID)
+	h.webSocketSvc.HandleConnection(c.Writer, c.Request, userID, c.ClientIP())
 }
 
 func (h *WebSocketHandler) GetOnlineUsers(c *gin.Context) {

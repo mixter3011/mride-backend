@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"log"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -122,8 +121,7 @@ func NewWebSocketSvc(db *gorm.DB) *WebSocketSvc {
 	}
 }
 
-func (ws *WebSocketSvc) HandleConnection(w http.ResponseWriter, r *http.Request, userID int) {
-	clientIP := ws.getClientIP(r)
+func (ws *WebSocketSvc) HandleConnection(w http.ResponseWriter, r *http.Request, userID int, clientIP string) {
 	log.Printf("[DEBUG] WebSocket connection attempt from user %d, IP %s", userID, clientIP)
 
 	if !ws.checkRateLimit(clientIP) {
@@ -236,25 +234,6 @@ func (ws *WebSocketSvc) HandleConnection(w http.ResponseWriter, r *http.Request,
 	go client.writePump(ws)
 	go client.readPump(ws)
 	log.Printf("[DEBUG] Started goroutines for user %d", userID)
-}
-
-func (ws *WebSocketSvc) getClientIP(r *http.Request) string {
-	xff := r.Header.Get("X-Forwarded-For")
-	if xff != "" {
-		ips := strings.Split(xff, ",")
-		return strings.TrimSpace(ips[0])
-	}
-
-	xri := r.Header.Get("X-Real-IP")
-	if xri != "" {
-		return xri
-	}
-
-	ip, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return ip
 }
 
 func (ws *WebSocketSvc) checkRateLimit(clientIP string) bool {

@@ -15,7 +15,7 @@ import (
 )
 
 type WebSocketSvcInterface interface {
-	HandleConnection(w http.ResponseWriter, r *http.Request, userID int)
+	HandleConnection(w http.ResponseWriter, r *http.Request, userID int, clientIP string)
 	GetOnlineUsers() []interface{}
 	GetOnlineUsersFromDB() ([]interface{}, error)
 	GetUserConnectionHistory(userID, limit int) ([]interface{}, error)
@@ -31,8 +31,8 @@ type MockWebSocketSvc struct {
 	mock.Mock
 }
 
-func (m *MockWebSocketSvc) HandleConnection(w http.ResponseWriter, r *http.Request, userID int) {
-	m.Called(w, r, userID)
+func (m *MockWebSocketSvc) HandleConnection(w http.ResponseWriter, r *http.Request, userID int, clientIP string) {
+	m.Called(w, r, userID, clientIP)
 }
 
 func (m *MockWebSocketSvc) GetOnlineUsers() []interface{} {
@@ -127,7 +127,7 @@ func (h *TestWebSocketHandler) HandleWebSocket(c *gin.Context) {
 		c.Header("Sec-WebSocket-Protocol", "access_token")
 	}
 
-	h.webSocketSvc.HandleConnection(c.Writer, c.Request, userID)
+	h.webSocketSvc.HandleConnection(c.Writer, c.Request, userID, c.ClientIP())
 }
 
 func (h *TestWebSocketHandler) GetOnlineUsers(c *gin.Context) {
@@ -244,7 +244,7 @@ func TestHandleWebSocket_AuthHeader_Success(t *testing.T) {
 
 	claims := &Claims{UserID: 123}
 	mockJWTSvc.On("ValidToken", "valid-token").Return(claims, nil)
-	mockWebSocketSvc.On("HandleConnection", mock.Anything, mock.Anything, 123).Return()
+	mockWebSocketSvc.On("HandleConnection", mock.Anything, mock.Anything, 123, mock.AnythingOfType("string")).Return()
 
 	w := httptest.NewRecorder()
 	req, _ := http.NewRequest("GET", "/ws", nil)
@@ -261,7 +261,7 @@ func TestHandleWebSocket_WebSocketProtocol_Success(t *testing.T) {
 
 	claims := &Claims{UserID: 456}
 	mockJWTSvc.On("ValidToken", "protocol-token").Return(claims, nil)
-	mockWebSocketSvc.On("HandleConnection", mock.Anything, mock.Anything, 456).Return()
+	mockWebSocketSvc.On("HandleConnection", mock.Anything, mock.Anything, 456, mock.AnythingOfType("string")).Return()
 
 	w := httptest.NewRecorder()
 	req, _ := http.NewRequest("GET", "/ws", nil)

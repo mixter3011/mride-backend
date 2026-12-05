@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -319,26 +318,6 @@ func TestWebSocketSvc_CheckRateLimit(t *testing.T) {
 	time.Sleep(rateLimit + 100*time.Millisecond)
 
 	assert.True(t, ws.checkRateLimit(clientIP))
-}
-
-func TestWebSocketSvc_GetClientIP(t *testing.T) {
-	db := setupWebSocketTestDB(t)
-	ws := NewWebSocketSvc(db)
-
-	req := httptest.NewRequest("GET", "/ws", nil)
-	req.Header.Set("X-Forwarded-For", "192.168.1.1, 10.0.0.1")
-	ip := ws.getClientIP(req)
-	assert.Equal(t, "192.168.1.1", ip)
-
-	req = httptest.NewRequest("GET", "/ws", nil)
-	req.Header.Set("X-Real-IP", "192.168.1.2")
-	ip = ws.getClientIP(req)
-	assert.Equal(t, "192.168.1.2", ip)
-
-	req = httptest.NewRequest("GET", "/ws", nil)
-	req.RemoteAddr = "192.168.1.3:12345"
-	ip = ws.getClientIP(req)
-	assert.Equal(t, "192.168.1.3", ip)
 }
 
 func TestClient_Cleanup(t *testing.T) {

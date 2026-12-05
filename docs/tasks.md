@@ -13,7 +13,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T00 | Repo recon: write `docs/architecture.md` (<=15 lines: framework, DB access, auth/OTP, rides/passengers/chat/notifications model, WebSocket auth, Traefik config, FCM) | [~] | - | File exists, accurate, lists unknowns |
 | T01 | Traefik/proxy hardening (T01a–T01d) | [~] | T00 | Final labels/dynamic config committed; curl shows real client IP in logs; WS stays open > proxy idle timeout with heartbeats |
 | T01a | Add HTTP liveness and database readiness probes | [x] | T00 | `GET` and `HEAD` return 200 for liveness; readiness returns 200 or 503 based on a bounded DB ping; route tests and API documentation |
-| T01b | Configure trusted proxy IPs and real client IP logging | [ ] | T01a | Curl through Traefik shows the actual client IP in logs |
+| T01b | Configure trusted proxy IPs and real client IP logging | [x] | T01a | Curl through Traefik shows the actual client IP in logs |
 | T01c | Configure WebSocket upgrade and compression exclusions for WS/SSE | [ ] | T01b | Commit final Traefik config; WebSocket stays open beyond the proxy idle interval with heartbeats |
 | T01d | Configure body limits, centralize CORS, and rate-limit `/auth/*` | [ ] | T01b | Tests cover oversized bodies, CORS behavior, and auth request throttling |
 | T02 | Bug: joined ride missing in home nearby card. Home/nearby returns the user's own upcoming rides first with `my_role` and `my_status`, never filtered by radius or seats | [x] | T00 | Integration test: user who joined a full ride sees it; response includes `my_role` |
@@ -54,6 +54,17 @@ curl -i http://localhost:8080/readyz
 curl -I http://localhost:8080/readyz
 ```
 
+## T01b proxy IP configuration
+
+On the droplet, find Traefik's address on the shared Docker network:
+
+```sh
+docker inspect --format '{{with index .NetworkSettings.Networks "traefik"}}{{.IPAddress}}{{end}}' traefik
+curl -i "${API_BASE_URL}/healthz"
+```
+
+Set `TRUSTED_PROXY_IPS` to that exact address in the API's Compose environment. Check it again if Traefik is recreated. Recreate the API service to pick up changes to its environment or router labels. Match the response's `X-Request-ID` to the API's JSON access log and check `client_ip`.
+
 ## T02 nearby ride example
 
 ```sh
@@ -81,6 +92,12 @@ curl -i --get -H "Authorization: Bearer ${ACCESS_TOKEN}" \
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-06 — T01b — done
+- Done: Gin trusts `X-Forwarded-For` only from configured proxy IPs. HTTP and WebSocket now use the same client IP. JSON access logs record route templates and request IDs. Traefik leaves inbound forwarding-header trust disabled.
+- Files touched: `cmd/server/main.go`, `internal/config/config.go`, `internal/middleware/access_log*.go`, WebSocket handler/service and tests, both Compose files, `.env.example`, `go.mod`, and this file.
+- Verification: Curl through native Traefik 3.0.4 returned 204 in the local fixture. The client used `127.0.0.1`, the upstream connection used `::1`, and the API logged `127.0.0.1`. Traefik discarded the forged `X-Forwarded-For` value.
+- Next session should know: The droplet's exact Traefik IP must be read from its Docker network before applying the config. The verification used the file provider because the local Docker daemon was unavailable.
 
 ### 2026-12-06 — T03 — done
 - Symptom and reproduction: In an authenticated Gin loopback fixture, `GET /rides/history?role=joined&status=completed` returned `404 page not found` before the change. With the new route, the same curl request returned HTTP 200 with completed joined ride 6 and an empty `next_cursor`.

@@ -34,6 +34,7 @@ services:
     environment:
       - PORT=8080
       - GIN_MODE=release
+      - TRUSTED_PROXY_IPS=${TRUSTED_PROXY_IPS:-}
       - DATABASE_URL=postgresql://${DB_USER}:${DB_PASSWORD}@postgres:5432/${DB_NAME}?sslmode=disable
       - JWT_SECRET=${JWT_SECRET}
       - TWILIO_SID=${TWILIO_SID}
@@ -47,6 +48,7 @@ services:
         condition: service_healthy
     labels:
       - "traefik.enable=true"
+      - "traefik.docker.network=traefik"
       - "traefik.http.routers.mride-backend.rule=Host(`mride.saby.to`)"
       - "traefik.http.routers.mride-backend.entrypoints=websecure"
       - "traefik.http.routers.mride-backend.tls.certresolver=letsencrypt"

@@ -19,6 +19,7 @@ type Config struct {
 	ResendAPIKey        string
 	FirebaseCredentials string
 	FirebaseProjectID   string
+	TrustedProxyIPs     string
 }
 
 func Load() *Config {
@@ -36,6 +37,7 @@ func Load() *Config {
 		ResendAPIKey:        getEnv("RESEND_API_KEY", ""),
 		FirebaseCredentials: loadFirebaseCredentials(),
 		FirebaseProjectID:   getEnv("FIREBASE_PROJECT_ID", "mride-51861"),
+		TrustedProxyIPs:     os.Getenv("TRUSTED_PROXY_IPS"),
 	}
 }
 

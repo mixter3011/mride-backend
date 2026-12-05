@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -24,6 +25,10 @@ func main() {
 	gin.SetMode(gin.ReleaseMode)
 
 	cfg := config.Load()
+	r := gin.New()
+	if err := middleware.ConfigureTrustedProxies(r, cfg.TrustedProxyIPs); err != nil {
+		log.Fatal(err)
+	}
 
 	database, err := db.New(cfg.DBUrl)
 	if err != nil {
@@ -108,10 +113,10 @@ func main() {
 		fmt.Println("Push notification handler created")
 	}
 
-	r := gin.New()
-
-	r.Use(gin.Logger())
-	r.Use(gin.Recovery())
+	r.Use(middleware.AccessLog(slog.New(slog.NewJSONHandler(os.Stdout, nil))))
+	r.Use(gin.CustomRecoveryWithWriter(nil, func(c *gin.Context, _ any) {
+		c.AbortWithStatus(http.StatusInternalServerError)
+	}))
 	r.Use(middleware.CORSMiddleware())
 	r.Use(middleware.SecurityHeaders())
 
