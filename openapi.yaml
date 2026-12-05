@@ -2,6 +2,17 @@ openapi: 3.0.3
 info:
   title: MRIDE API
   version: 1.0.0
+x-request-policy:
+  maxBodyBytes: 1048576
+  oversizedBodyResponse:
+    $ref: '#/components/responses/BodyTooLarge'
+  authRateLimit:
+    pathPrefix: /auth/
+    scope: client IP
+    burst: 20
+    refillPerSecond: 1
+    response:
+      $ref: '#/components/responses/AuthRateLimited'
 paths:
   /healthz:
     get:
@@ -199,12 +210,43 @@ paths:
         '429':
           description: Too many connection attempts.
 components:
+  responses:
+    BodyTooLarge:
+      description: HTTP 413. Request body exceeds 1 MiB.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RequestPolicyError'
+          example:
+            error: {code: body_too_large, message: Request body exceeds 1 MiB}
+    AuthRateLimited:
+      description: HTTP 429. The client IP exhausted its shared authentication request budget.
+      headers:
+        Retry-After:
+          description: Minimum wait in seconds before retrying.
+          schema: {type: integer, example: 1}
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RequestPolicyError'
+          example:
+            error: {code: rate_limited, message: Too many authentication requests}
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
   schemas:
+    RequestPolicyError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: {type: string}
+            message: {type: string}
     ProbeStatus:
       type: object
       required: [status]

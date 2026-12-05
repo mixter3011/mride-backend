@@ -8,7 +8,7 @@
 - Ride and subscription chat use separate message and per-user read-status models. Notifications store recipient, type, payload and read state and can fan out over WebSocket and FCM.
 - Gin's `/ws` checks a JWT before Gorilla WebSocket upgrades. It accepts the `token` query parameter, an `access_token.<JWT>` subprotocol entry, or an Authorization Bearer header, in that order.
 - `PushNotificationSvc` uses Firebase Admin Messaging with configured credentials, active device-token rows, and per-user preferences.
-- The Dockerfile builds the server binary. GitHub Actions deploys via SSH to the DigitalOcean droplet using `docker-compose.prod.yml` for the API and PostgreSQL 15. `docker-compose.traefik.yml` defines Traefik v3, and production API labels configure TLS routing and WebSocket headers.
+- The Dockerfile builds the server binary. GitHub Actions deploys via SSH to the DigitalOcean droplet using `docker-compose.prod.yml` for the API and PostgreSQL 15. `docker-compose.traefik.yml` defines Traefik v3, and the API's TLS router forwards WebSocket upgrades natively. Gin handles trusted client IPs, CORS, request size, and auth throttling.
 
 ## Unknowns
 

@@ -11,11 +11,11 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | ID | Task | Status | Depends on | Acceptance criteria |
 |----|------|--------|-----------|---------------------|
 | T00 | Repo recon: write `docs/architecture.md` (<=15 lines: framework, DB access, auth/OTP, rides/passengers/chat/notifications model, WebSocket auth, Traefik config, FCM) | [~] | - | File exists, accurate, lists unknowns |
-| T01 | Traefik/proxy hardening (T01a–T01d) | [~] | T00 | Final labels/dynamic config committed; curl shows real client IP in logs; WS stays open > proxy idle timeout with heartbeats |
+| T01 | Traefik/proxy hardening (T01a–T01d) | [x] | T00 | Final labels/dynamic config committed; curl shows real client IP in logs; WS stays open > proxy idle timeout with heartbeats |
 | T01a | Add HTTP liveness and database readiness probes | [x] | T00 | `GET` and `HEAD` return 200 for liveness; readiness returns 200 or 503 based on a bounded DB ping; route tests and API documentation |
 | T01b | Configure trusted proxy IPs and real client IP logging | [x] | T01a | Curl through Traefik shows the actual client IP in logs |
 | T01c | Configure WebSocket upgrade and compression exclusions for WS/SSE | [x] | T01b | Commit final Traefik config; WebSocket stays open beyond the proxy idle interval with heartbeats |
-| T01d | Configure body limits, centralize CORS, and rate-limit `/auth/*` | [ ] | T01b | Tests cover oversized bodies, CORS behavior, and auth request throttling |
+| T01d | Configure body limits, centralize CORS, and rate-limit `/auth/*` | [x] | T01b | Tests cover oversized bodies, CORS behavior, and auth request throttling |
 | T02 | Bug: joined ride missing in home nearby card. Home/nearby returns the user's own upcoming rides first with `my_role` and `my_status`, never filtered by radius or seats | [x] | T00 | Integration test: user who joined a full ride sees it; response includes `my_role` |
 | T03 | Bug: history shows no past rides. `GET /rides/history?role=created\|joined&status=&cursor=&limit=` with cursor pagination, newest first | [x] | T00 | Tests cover both roles, completed/cancelled/expired, pagination |
 | T04 | Bug: login persistence. Access token (~15 min) + rotating refresh token (hashed in DB, family reuse detection), `/auth/refresh`, `/auth/logout`, `/auth/logout-all`, `GET /me`, 401 codes `token_expired`/`token_invalid`, stable JWT secret, WS closes with code 4401 on expiry | [ ] | T00 | Tests: refresh rotation, reuse revokes family, expired vs invalid codes; triage report states which side was at fault |
@@ -41,6 +41,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 - [T01a] GET/HEAD `/healthz`, `/readyz` — added unauthenticated probes for process liveness and database readiness — breaking? no — no Flutter change is required.
 - [T01c] GET `/ws` — Traefik forwards the standard WebSocket handshake. The JWT transports and message protocol are unchanged. Breaking? No.
+- [T01d] The API returns `413 body_too_large` for bodies over 1 MiB. `/auth/*` shares a 20-request burst per client IP and refills one request per second. The auth limiter returns `429 rate_limited` with `Retry-After: 1`. Flutter can retry throttled auth requests after the indicated delay.
 - [T02] GET `/rides/nearby` — the caller's upcoming rides appear first, even if full or outside the search area. They include `my_role` (`driver` or `passenger`) and `my_status` (currently `active`). The fields are omitted for other rides. Breaking? No. Flutter may use the fields to identify existing rides.
 - [T03] GET `/rides/history` — new authenticated history endpoint. Breaking? No. To show history, Flutter sends `role=created` or `role=joined`, reads `data.rides`, and passes a nonempty `data.next_cursor` with the same role and status to retrieve the next page.
 
@@ -77,6 +78,26 @@ curl --http1.1 -i -N --max-time 5 \
 
 Expect HTTP 101. Use a WebSocket client that answers protocol pings for the heartbeat check, and keep the connection open for more than 180 seconds. Traefik's 180-second setting is the idle timeout for reusable HTTP connections.
 
+## T01d request policy examples
+
+```sh
+curl -i -X OPTIONS -H "Origin: ${WEB_ORIGIN}" \
+  -H 'Access-Control-Request-Method: POST' \
+  -H 'Access-Control-Request-Headers: Content-Type, Authorization' \
+  "${API_BASE_URL}/auth/signin"
+head -c 1048577 /dev/zero | curl -i -H 'Content-Type: application/octet-stream' \
+  --data-binary @- "${API_BASE_URL}/auth/signin"
+```
+
+Gin is the CORS authority. Set `CORS_ALLOWED_ORIGINS` to the exact browser origins if the existing defaults need to change. An unlisted origin receives no CORS allow headers.
+
+Before rebuilding the API on the droplet, create and verify a fresh PostgreSQL backup:
+
+```sh
+docker compose -f docker-compose.prod.yml exec -T postgres sh -c \
+  'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "mride-$(date +%Y%m%d-%H%M%S).dump"
+```
+
 ## T02 nearby ride example
 
 ```sh
@@ -104,6 +125,12 @@ curl -i --get -H "Authorization: Bearer ${ACCESS_TOKEN}" \
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-06 — T01d — done
+- Done: Added the 1 MiB body limit for declared-length and chunked requests, kept browser CORS in Gin, and applied a shared per-IP auth rate limiter before both public and protected auth handlers.
+- Files touched: `cmd/server/main.go`, `internal/config/config.go`, the CORS/rate-limit/body-limit middleware and tests, `.env.example`, `openapi.yaml`, `docs/architecture.md`, and this file.
+- Verification: Build, vet, and the race-enabled Go suite passed, with five existing test skips. Targeted tests confirmed 413 for declared and chunked oversized bodies, exact-origin CORS behavior, and 429 with a retry delay on auth routes.
+- Deploy handoff: The combined Compose definition passed local validation. On the droplet, confirm a fresh database backup before rebuilding the API because it runs AutoMigrate on startup. Keep the shared `traefik` network and see the T01b–T01c instructions above for proxy recreation and client-IP verification.
 
 ### 2026-12-06 — T01c — done
 - Done: Removed forced upgrade headers. MRIDE's Traefik router uses native WebSocket forwarding without a compression middleware. The API keeps its 54-second ping interval.

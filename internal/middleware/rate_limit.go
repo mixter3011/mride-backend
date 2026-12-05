@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,6 +14,8 @@ import (
 type RateLimiter struct {
 	visitors map[string]*visitor
 	mu       sync.RWMutex
+	capacity int
+	refill   int
 }
 
 type visitor struct {
@@ -66,8 +69,14 @@ func min(a, b int) int {
 }
 
 func NewRateLimiter() *RateLimiter {
+	return newRateLimiter(100, 10)
+}
+
+func newRateLimiter(capacity, refill int) *RateLimiter {
 	rl := &RateLimiter{
 		visitors: make(map[string]*visitor),
+		capacity: capacity,
+		refill:   refill,
 	}
 
 	go rl.cleanup()
@@ -96,7 +105,7 @@ func (rl *RateLimiter) Allow(ip string) bool {
 	v, exists := rl.visitors[ip]
 	if !exists {
 		v = &visitor{
-			limiter: NewTokenBucket(100, 10),
+			limiter: NewTokenBucket(rl.capacity, rl.refill),
 		}
 		rl.visitors[ip] = v
 	}
@@ -106,6 +115,20 @@ func (rl *RateLimiter) Allow(ip string) bool {
 }
 
 var rateLimiter = NewRateLimiter()
+
+func AuthRateLimitMiddleware() gin.HandlerFunc {
+	limiter := newRateLimiter(20, 1)
+	return func(c *gin.Context) {
+		if strings.HasPrefix(c.FullPath(), "/auth/") && !limiter.Allow(c.ClientIP()) {
+			c.Header("Retry-After", "1")
+			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
+				"error": gin.H{"code": "rate_limited", "message": "Too many authentication requests"},
+			})
+			return
+		}
+		c.Next()
+	}
+}
 
 func RateLimitMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {

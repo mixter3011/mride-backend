@@ -117,12 +117,14 @@ func main() {
 	r.Use(gin.CustomRecoveryWithWriter(nil, func(c *gin.Context, _ any) {
 		c.AbortWithStatus(http.StatusInternalServerError)
 	}))
-	r.Use(middleware.CORSMiddleware())
+	r.Use(middleware.CORSMiddleware(cfg.CORSAllowedOrigins))
 	r.Use(middleware.SecurityHeaders())
 
 	handlers.RegisterHealthProbes(r, sqlDB.PingContext)
 
 	r.Use(middleware.RateLimitMiddleware())
+	r.Use(middleware.AuthRateLimitMiddleware())
+	r.Use(middleware.RequestBodyLimit())
 
 	r.GET("/health", func(c *gin.Context) {
 		if err := sqlDB.Ping(); err != nil {

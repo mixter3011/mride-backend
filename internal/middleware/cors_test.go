@@ -7,13 +7,42 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestCORSConfiguredOrigins(t *testing.T) {
+	router := gin.New()
+	router.Use(CORSMiddleware(" https://faculty.example.test , * "))
+	for _, tt := range []struct {
+		origin  string
+		allowed bool
+	}{
+		{"https://faculty.example.test", true},
+		{"https://faculty.example.test.other.test", false},
+		{"https://saby.to", false},
+		{"*", false},
+	} {
+		req := httptest.NewRequest(http.MethodOptions, "/auth/signin", nil)
+		req.Header.Set("Origin", tt.origin)
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, req)
+		require.Equal(t, http.StatusNoContent, resp.Code)
+		require.Contains(t, resp.Header().Values("Vary"), "Origin")
+		if tt.allowed {
+			require.Equal(t, tt.origin, resp.Header().Get("Access-Control-Allow-Origin"))
+			require.Equal(t, "true", resp.Header().Get("Access-Control-Allow-Credentials"))
+		} else {
+			require.Empty(t, resp.Header().Get("Access-Control-Allow-Origin"))
+			require.Empty(t, resp.Header().Get("Access-Control-Allow-Credentials"))
+		}
+	}
+}
 
 func TestCORSMiddleware_Headers(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 
-	router.Use(CORSMiddleware())
+	router.Use(CORSMiddleware(""))
 	router.GET("/test", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"message": "success"})
 	})
@@ -36,7 +65,7 @@ func TestCORSMiddleware_OptionsRequest(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 
-	router.Use(CORSMiddleware())
+	router.Use(CORSMiddleware(""))
 	router.GET("/test", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"message": "should not reach here"})
 	})
@@ -58,7 +87,7 @@ func TestCORSMiddleware_PreflightRequest(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 
-	router.Use(CORSMiddleware())
+	router.Use(CORSMiddleware(""))
 	router.POST("/api/data", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"message": "should not reach here"})
 	})
@@ -83,7 +112,7 @@ func TestCORSMiddleware_AllMethods(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 
-	router.Use(CORSMiddleware())
+	router.Use(CORSMiddleware(""))
 	router.GET("/test", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"method": "GET"})
 	})
@@ -120,7 +149,7 @@ func TestCORSMiddleware_InvalidOrigin(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 
-	router.Use(CORSMiddleware())
+	router.Use(CORSMiddleware(""))
 	router.GET("/test", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"message": "success"})
 	})
@@ -141,7 +170,7 @@ func TestCORSMiddleware_CallsNext(t *testing.T) {
 	var middlewareCalled bool
 	var handlerCalled bool
 
-	router.Use(CORSMiddleware())
+	router.Use(CORSMiddleware(""))
 	router.Use(func(c *gin.Context) {
 		middlewareCalled = true
 		c.Next()
@@ -164,13 +193,14 @@ func TestCORSMiddleware_WithCustomHeaders(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 
-	router.Use(CORSMiddleware())
+	router.Use(CORSMiddleware(""))
 	router.POST("/test", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"message": "success"})
 	})
 
 	w := httptest.NewRecorder()
 	req, _ := http.NewRequest("POST", "/test", nil)
+	req.Header.Set("Origin", "https://saby.to")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer token123")
 	req.Header.Set("X-Custom-Header", "custom-value")
@@ -190,7 +220,7 @@ func TestCORSMiddleware_OptionsDoesNotCallNext(t *testing.T) {
 
 	var handlerCalled bool
 
-	router.Use(CORSMiddleware())
+	router.Use(CORSMiddleware(""))
 	router.OPTIONS("/test", func(c *gin.Context) {
 		handlerCalled = true
 		c.JSON(http.StatusOK, gin.H{"message": "should not reach"})
