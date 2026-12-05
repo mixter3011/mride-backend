@@ -14,7 +14,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T01 | Traefik/proxy hardening (T01a–T01d) | [~] | T00 | Final labels/dynamic config committed; curl shows real client IP in logs; WS stays open > proxy idle timeout with heartbeats |
 | T01a | Add HTTP liveness and database readiness probes | [x] | T00 | `GET` and `HEAD` return 200 for liveness; readiness returns 200 or 503 based on a bounded DB ping; route tests and API documentation |
 | T01b | Configure trusted proxy IPs and real client IP logging | [x] | T01a | Curl through Traefik shows the actual client IP in logs |
-| T01c | Configure WebSocket upgrade and compression exclusions for WS/SSE | [ ] | T01b | Commit final Traefik config; WebSocket stays open beyond the proxy idle interval with heartbeats |
+| T01c | Configure WebSocket upgrade and compression exclusions for WS/SSE | [x] | T01b | Commit final Traefik config; WebSocket stays open beyond the proxy idle interval with heartbeats |
 | T01d | Configure body limits, centralize CORS, and rate-limit `/auth/*` | [ ] | T01b | Tests cover oversized bodies, CORS behavior, and auth request throttling |
 | T02 | Bug: joined ride missing in home nearby card. Home/nearby returns the user's own upcoming rides first with `my_role` and `my_status`, never filtered by radius or seats | [x] | T00 | Integration test: user who joined a full ride sees it; response includes `my_role` |
 | T03 | Bug: history shows no past rides. `GET /rides/history?role=created\|joined&status=&cursor=&limit=` with cursor pagination, newest first | [x] | T00 | Tests cover both roles, completed/cancelled/expired, pagination |
@@ -40,6 +40,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 <!-- Format: [T##] METHOD /path — what changed — breaking? yes/no — what the Flutter app must do -->
 
 - [T01a] GET/HEAD `/healthz`, `/readyz` — added unauthenticated probes for process liveness and database readiness — breaking? no — no Flutter change is required.
+- [T01c] GET `/ws` — Traefik forwards the standard WebSocket handshake. The JWT transports and message protocol are unchanged. Breaking? No.
 - [T02] GET `/rides/nearby` — the caller's upcoming rides appear first, even if full or outside the search area. They include `my_role` (`driver` or `passenger`) and `my_status` (currently `active`). The fields are omitted for other rides. Breaking? No. Flutter may use the fields to identify existing rides.
 - [T03] GET `/rides/history` — new authenticated history endpoint. Breaking? No. To show history, Flutter sends `role=created` or `role=joined`, reads `data.rides`, and passes a nonempty `data.next_cursor` with the same role and status to retrieve the next page.
 
@@ -64,6 +65,17 @@ curl -i "${API_BASE_URL}/healthz"
 ```
 
 Set `TRUSTED_PROXY_IPS` to that exact address in the API's Compose environment. Check it again if Traefik is recreated. Recreate the API service to pick up changes to its environment or router labels. Match the response's `X-Request-ID` to the API's JSON access log and check `client_ip`.
+
+## T01c WebSocket handshake example
+
+```sh
+curl --http1.1 -i -N --max-time 5 \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Connection: Upgrade' \
+  -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+  -H "Sec-WebSocket-Key: $(openssl rand -base64 16)" "${API_BASE_URL}/ws"
+```
+
+Expect HTTP 101. Use a WebSocket client that answers protocol pings for the heartbeat check, and keep the connection open for more than 180 seconds. Traefik's 180-second setting is the idle timeout for reusable HTTP connections.
 
 ## T02 nearby ride example
 
@@ -92,6 +104,13 @@ curl -i --get -H "Authorization: Bearer ${ACCESS_TOKEN}" \
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-06 — T01c — done
+- Done: Removed forced upgrade headers. MRIDE's Traefik router uses native WebSocket forwarding without a compression middleware. The API keeps its 54-second ping interval.
+- Reproduction and fix: The first native Traefik upgrade returned 101 but disconnected during registration. The backend's upsert targeted a unique key that the fresh schema did not have. Registration now reuses or creates a connection record using the existing schema. Cleanup from a replaced connection cannot close its replacement.
+- Verification: The actual Go WebSocket service upgraded through native Traefik 3.0.4 and stayed connected for 185 seconds with three server ping/pong exchanges. An SSE fixture returned its event without compression when curl advertised gzip. The proxy used the file provider with equivalent routing because the local Docker daemon was unavailable.
+- Files touched: Both Compose files, `internal/services/websocket.go`, `internal/services/websocket_test.go`, `openapi.yaml`, and this file.
+- Next session should know: To apply both Compose files, recreate the Traefik service to load its command flags, then check its Docker IP and rebuild/recreate the API service with the updated environment and labels. The API runs AutoMigrate at startup. Confirm a fresh database backup before recreating it.
 
 ### 2026-12-06 — T01b — done
 - Done: Gin trusts `X-Forwarded-For` only from configured proxy IPs. HTTP and WebSocket now use the same client IP. JSON access logs record route templates and request IDs. Traefik leaves inbound forwarding-header trust disabled.

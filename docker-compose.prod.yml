@@ -53,11 +53,7 @@ services:
       - "traefik.http.routers.mride-backend.entrypoints=websecure"
       - "traefik.http.routers.mride-backend.tls.certresolver=letsencrypt"
       - "traefik.http.services.mride-backend.loadbalancer.server.port=8080"
-      
-      - "traefik.http.middlewares.websocket-headers.headers.customrequestheaders.Connection=Upgrade"
-      - "traefik.http.middlewares.websocket-headers.headers.customrequestheaders.Upgrade=websocket"
-      - "traefik.http.routers.mride-backend.middlewares=websocket-headers"
-      
+      # Traefik handles WebSocket upgrades natively. Keep API streaming uncompressed.
       - "traefik.http.routers.mride-backend-http.rule=Host(`mride.saby.to`)"
       - "traefik.http.routers.mride-backend-http.entrypoints=web"
       - "traefik.http.routers.mride-backend-http.middlewares=redirect-to-https"

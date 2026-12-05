@@ -182,6 +182,22 @@ paths:
           description: Missing or invalid bearer token.
         '500':
           description: Ride history could not be retrieved.
+  /ws:
+    get:
+      summary: Upgrade to the authenticated WebSocket
+      description: >
+        Traefik forwards WebSocket upgrades without rewriting the handshake.
+        The API sends protocol ping frames every 54 seconds.
+        Existing token transport via the WebSocket subprotocol or query parameter is also supported.
+      security:
+        - bearerAuth: []
+      responses:
+        '101':
+          description: WebSocket handshake accepted.
+        '401':
+          description: Missing or invalid token.
+        '429':
+          description: Too many connection attempts.
 components:
   securitySchemes:
     bearerAuth:

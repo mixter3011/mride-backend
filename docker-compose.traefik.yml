@@ -14,6 +14,7 @@ services:
       - --entrypoints.web.forwardedheaders.insecure=false
       - --entrypoints.websecure.address=:443
       - --entrypoints.websecure.forwardedheaders.insecure=false
+      - --entrypoints.websecure.transport.respondingtimeouts.idletimeout=180s
       - --certificatesresolvers.letsencrypt.acme.tlschallenge=true
       - --certificatesresolvers.letsencrypt.acme.email=sabychakraborty08@saby.to
       - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json

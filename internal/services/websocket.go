@@ -137,34 +137,23 @@ func (ws *WebSocketSvc) HandleConnection(w http.ResponseWriter, r *http.Request,
 	}
 	log.Printf("[DEBUG] WebSocket upgrade successful for user %d", userID)
 
+	ws.clientsMux.Lock()
+	defer ws.clientsMux.Unlock()
+	if existing := ws.clients[userID]; existing != nil {
+		existing.cleanup(ws)
+		delete(ws.clients, userID)
+	}
+
 	now := time.Now()
-	userConn := UserConnection{
-		UserID:      userID,
+	var userConn UserConnection
+	// Serialize registration in the single API instance. This also supports
+	// schemas where the index on user_id is non-unique.
+	err = ws.db.Where(&UserConnection{UserID: userID}).Assign(UserConnection{
 		IP:          clientIP,
 		ConnectedAt: now,
 		LastPong:    now,
 		IsActive:    true,
-		CreatedAt:   now,
-		UpdatedAt:   now,
-	}
-
-	log.Printf("[DEBUG] Creating/updating connection record for user %d", userID)
-
-	var connectionID uint
-	err = ws.db.Raw(`
-		INSERT INTO user_connections (user_id, ip, connected_at, last_pong, is_active, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (user_id) 
-		DO UPDATE SET
-			ip = EXCLUDED.ip,
-			connected_at = EXCLUDED.connected_at,
-			last_pong = EXCLUDED.last_pong,
-			is_active = EXCLUDED.is_active,
-			updated_at = EXCLUDED.updated_at
-		RETURNING id`,
-		userConn.UserID, userConn.IP, userConn.ConnectedAt,
-		userConn.LastPong, userConn.IsActive, userConn.CreatedAt, userConn.UpdatedAt).
-		Scan(&connectionID).Error
+	}).FirstOrCreate(&userConn).Error
 
 	if err != nil {
 		log.Printf("[ERROR] Failed to create/update user connection for user %d: %v", userID, err)
@@ -172,9 +161,8 @@ func (ws *WebSocketSvc) HandleConnection(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	userConn.ID = connectionID
+	connectionID := userConn.ID
 
-	connectionID = userConn.ID
 	log.Printf("[DEBUG] Created/updated user connection with ID: %d for user %d", connectionID, userID)
 
 	connLog := ConnectionLog{
@@ -201,17 +189,9 @@ func (ws *WebSocketSvc) HandleConnection(w http.ResponseWriter, r *http.Request,
 		connectedAt:  now,
 	}
 
-	ws.clientsMux.Lock()
-	if existingClient, exists := ws.clients[userID]; exists {
-		log.Printf("[DEBUG] Cleaning up existing client for user %d", userID)
-		existingClient.cleanup(ws)
-	}
-	ws.clients[userID] = client
-	ws.clientsMux.Unlock()
-
 	log.Printf("[INFO] User %d connected via WebSocket from IP %s", userID, clientIP)
 
-	welcomeMsg := WSMessage{
+	client.send <- WSMessage{
 		Type:    "connected",
 		Message: "WebSocket connection established",
 		Data: map[string]interface{}{
@@ -221,15 +201,7 @@ func (ws *WebSocketSvc) HandleConnection(w http.ResponseWriter, r *http.Request,
 		},
 	}
 
-	select {
-	case client.send <- welcomeMsg:
-		log.Printf("[DEBUG] Welcome message queued for user %d", userID)
-	default:
-		log.Printf("[ERROR] Failed to queue welcome message for user %d", userID)
-		close(client.send)
-		ws.removeClient(userID)
-		return
-	}
+	ws.clients[userID] = client
 
 	go client.writePump(ws)
 	go client.readPump(ws)
@@ -308,7 +280,7 @@ func (c *Client) readPump(ws *WebSocketSvc) {
 	log.Printf("[DEBUG] Starting readPump for user %d", c.userID)
 	defer func() {
 		log.Printf("[DEBUG] readPump ending for user %d", c.userID)
-		ws.removeClient(c.userID)
+		ws.removeClient(c)
 	}()
 
 	c.conn.SetReadLimit(maxMessageSize)
@@ -320,6 +292,11 @@ func (c *Client) readPump(ws *WebSocketSvc) {
 
 	c.conn.SetPongHandler(func(string) error {
 		log.Printf("[DEBUG] Received pong from user %d", c.userID)
+		ws.clientsMux.Lock()
+		defer ws.clientsMux.Unlock()
+		if ws.clients[c.userID] != c {
+			return context.Canceled
+		}
 		c.lastPong = time.Now()
 		if err := c.conn.SetReadDeadline(time.Now().Add(pongWait)); err != nil {
 			log.Printf("[ERROR] Failed to set read deadline in pong handler for user %d: %v", c.userID, err)
@@ -406,33 +383,33 @@ func (c *Client) writePump(ws *WebSocketSvc) {
 	}
 }
 
-func (ws *WebSocketSvc) removeClient(userID int) {
+func (ws *WebSocketSvc) removeClient(client *Client) {
 	ws.clientsMux.Lock()
 	defer ws.clientsMux.Unlock()
 
-	if client, exists := ws.clients[userID]; exists {
+	if ws.clients[client.userID] == client {
 		client.cleanup(ws)
-		delete(ws.clients, userID)
-		log.Printf("User %d disconnected from WebSocket (IP: %s)", userID, client.ip)
+		delete(ws.clients, client.userID)
+		log.Printf("User %d disconnected from WebSocket (IP: %s)", client.userID, client.ip)
 	}
 }
 
 func (ws *WebSocketSvc) SendToUser(userID int, message WSMessage) error {
 	ws.clientsMux.RLock()
 	client, exists := ws.clients[userID]
-	ws.clientsMux.RUnlock()
-
 	if !exists {
+		ws.clientsMux.RUnlock()
 		return nil
 	}
 
 	select {
 	case client.send <- message:
-		return nil
+		ws.clientsMux.RUnlock()
 	default:
-		ws.removeClient(userID)
-		return nil
+		ws.clientsMux.RUnlock()
+		ws.removeClient(client)
 	}
+	return nil
 }
 
 func (ws *WebSocketSvc) IsUserOnline(userID int) bool {
@@ -445,7 +422,7 @@ func (ws *WebSocketSvc) IsUserOnline(userID int) bool {
 	}
 
 	if time.Since(client.lastPong) > pongWait {
-		go ws.removeClient(userID)
+		go ws.removeClient(client)
 		return false
 	}
 

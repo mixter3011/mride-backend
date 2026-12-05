@@ -2,10 +2,15 @@ package services
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -28,6 +33,51 @@ func TestNewWebSocketSvc(t *testing.T) {
 	assert.NotNil(t, ws.db)
 	assert.NotNil(t, ws.clients)
 	assert.NotNil(t, ws.rateLimiter)
+}
+
+func TestWebSocketReconnectOnFreshSchema(t *testing.T) {
+	db := setupWebSocketTestDB(t)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	ws := NewWebSocketSvc(db)
+	defer ws.Shutdown()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws.HandleConnection(w, r, 1, r.URL.Query().Get("fixture_ip"))
+	}))
+	defer server.Close()
+	endpoint := "ws" + strings.TrimPrefix(server.URL, "http")
+	dial := func(ip string) *websocket.Conn {
+		t.Helper()
+		conn, _, err := websocket.DefaultDialer.Dial(endpoint+"?fixture_ip="+ip, nil)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close() })
+		require.NoError(t, conn.SetReadDeadline(time.Now().Add(2*time.Second)))
+		return conn
+	}
+
+	first := dial("192.0.2.1")
+	var message WSMessage
+	require.NoError(t, first.ReadJSON(&message))
+	require.Equal(t, "connected", message.Type)
+
+	second := dial("192.0.2.2")
+	require.NoError(t, second.ReadJSON(&message))
+	require.Equal(t, "connected", message.Type)
+	_, _, err = first.ReadMessage()
+	require.Error(t, err)
+
+	require.NoError(t, ws.SendToUser(1, WSMessage{Type: "fixture"}))
+	require.NoError(t, second.ReadJSON(&message))
+	require.Equal(t, "fixture", message.Type)
+
+	var rows []UserConnection
+	require.NoError(t, db.Find(&rows).Error)
+	require.Len(t, rows, 1)
+	require.True(t, rows[0].IsActive)
+	require.Equal(t, "192.0.2.2", rows[0].IP)
 }
 
 func TestWebSocketSvc_IsUserOnline(t *testing.T) {
