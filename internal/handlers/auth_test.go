@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"mride-backend/internal/utils"
 
 	"github.com/gin-gonic/gin"
+	jwtlib "github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -77,6 +79,12 @@ func TestSessionRotationAndRevocation(t *testing.T) {
 	first := signIn("member@example.test", true)
 	legacy := signIn("member@example.test", false)
 	other := signIn("other@example.test", false)
+	claims, err := jwt.ValidToken(first.Token)
+	require.NoError(t, err)
+	require.Equal(t, 15*time.Minute, claims.ExpiresAt.Sub(claims.IssuedAt.Time))
+	claims, err = jwt.ValidToken(legacy.Token)
+	require.NoError(t, err)
+	require.Equal(t, 24*time.Hour, claims.ExpiresAt.Sub(claims.IssuedAt.Time))
 	require.NotEqual(t, first.RefreshToken, legacy.RefreshToken)
 	replacement := tokens(refresh(first.RefreshToken))
 	require.NotEmpty(t, replacement.RefreshToken)
@@ -88,10 +96,60 @@ func TestSessionRotationAndRevocation(t *testing.T) {
 
 	active := signIn("member@example.test", true)
 	require.Equal(t, http.StatusOK, request("logout", nil, active.Token, false).Code)
+	require.Equal(t, http.StatusUnauthorized, request("logout", nil, active.Token, false).Code)
 	require.Equal(t, http.StatusUnauthorized, refresh(active.RefreshToken).Code)
 	require.Equal(t, http.StatusOK, request("logout-all", nil, legacy.Token, false).Code)
 	require.Equal(t, http.StatusUnauthorized, refresh(legacy.RefreshToken).Code)
 	require.Equal(t, http.StatusOK, refresh(other.RefreshToken).Code)
+}
+
+func TestMeAndAuthenticationCodes(t *testing.T) {
+	db := testutils.SetupTestDB(t, &models.User{})
+	user := models.User{Email: "me@example.test", FullName: "Fixture Member"}
+	require.NoError(t, db.Create(&user).Error)
+	jwt := services.NewJWTSvc("fixture-signing-key", db)
+	handler := handlers.NewAuthHandler(services.NewAuthSvc(db, jwt), nil)
+	router := gin.New()
+	router.GET("/me", middleware.AuthMiddleware(jwt), handler.GetProfile)
+	router.GET("/auth/profile", middleware.AuthMiddleware(jwt), handler.GetProfile)
+	router.POST("/auth/refresh", handler.RefreshToken)
+	access, err := jwt.GenToken(int(user.ID), user.Email)
+	require.NoError(t, err)
+	expired, err := jwtlib.NewWithClaims(jwtlib.SigningMethodHS256, services.Claims{
+		UserID: int(user.ID), Email: user.Email, TokenUse: "access",
+		RegisteredClaims: jwtlib.RegisteredClaims{ExpiresAt: jwtlib.NewNumericDate(time.Now().Add(-time.Minute))},
+	}).SignedString([]byte("fixture-signing-key"))
+	require.NoError(t, err)
+	expiredRefresh, err := jwtlib.NewWithClaims(jwtlib.SigningMethodHS256, services.Claims{
+		UserID: int(user.ID), TokenUse: "refresh",
+		RegisteredClaims: jwtlib.RegisteredClaims{ExpiresAt: jwtlib.NewNumericDate(time.Now().Add(-time.Minute))},
+	}).SignedString([]byte("fixture-signing-key"))
+	require.NoError(t, err)
+	get := func(path, token string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, req)
+		return resp
+	}
+	profile := get("/me", access)
+	require.Equal(t, http.StatusOK, profile.Code)
+	require.Contains(t, profile.Body.String(), user.Email)
+	for _, tt := range []struct{ token, code string }{{expired, "token_expired"}, {"malformed", "token_invalid"}} {
+		resp := get("/me", tt.token)
+		require.Equal(t, http.StatusUnauthorized, resp.Code)
+		require.JSONEq(t, `{"error":{"code":"`+tt.code+`","message":"Invalid token"}}`, resp.Body.String())
+		legacy := get("/auth/profile", tt.token)
+		require.Equal(t, http.StatusUnauthorized, legacy.Code)
+		require.Equal(t, tt.code, legacy.Header().Get("X-Auth-Error-Code"))
+		require.JSONEq(t, `{"error":"Invalid token","code":"`+tt.code+`"}`, legacy.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodPost, "/auth/refresh", strings.NewReader(`{"refresh_token":"`+expiredRefresh+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp := httptest.NewRecorder()
+	router.ServeHTTP(resp, req)
+	require.Equal(t, http.StatusUnauthorized, resp.Code)
+	require.Equal(t, "token_expired", resp.Header().Get("X-Auth-Error-Code"))
 }
 
 func TestRefreshCredentialCannotAccessProfile(t *testing.T) {

@@ -21,7 +21,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T04 | Login persistence (T04a–T04d) | [~] | T00 | Tests: refresh rotation, reuse revokes family, expired vs invalid codes; triage report states which side was at fault |
 | T04a | Require a persistent signing key and separate access and refresh JWT validation | [x] | T00 | Existing signed tokens work for their intended use, refresh tokens cannot authenticate API/WS requests, and validation distinguishes expired and invalid tokens |
 | T04b | Add hashed refresh-token families with an additive migration and wire rotation, reuse detection, and revocation into auth endpoints including `/auth/logout-all` | [x] | T04a | Rotation returns a replacement, reuse revokes its family, other families stay independent, and current mobile builds have a compatible transition |
-| T04c | Add `GET /me`, HTTP 401 codes `token_expired` and `token_invalid`, and issue approximately 15-minute access tokens | [ ] | T04b | HTTP tests cover both 401 codes and the existing-client refresh flow |
+| T04c | Add `GET /me`, HTTP 401 codes `token_expired` and `token_invalid`, and issue approximately 15-minute access tokens | [x] | T04b | HTTP tests cover both 401 codes and the existing-client refresh flow |
 | T04d | Close WebSockets with code 4401 when their access token expires | [ ] | T04c | An authenticated connection closes at expiry and reconnects with a refreshed access token |
 | T05 | Ride lifecycle (T05a–T05b) | [~] | T00 | Migration up/down and worker tests with a fake clock |
 | T05a | Run a recurring worker that expires unstarted rides and completes overdue started rides | [x] | T00 | Fake-clock tests cover boundaries, batch processing, and repeat runs. Completed rides appear in history |
@@ -52,6 +52,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T03] GET `/rides/history` — new authenticated history endpoint. Breaking? No. To show history, Flutter sends `role=created` or `role=joined`, reads `data.rides`, and passes a nonempty `data.next_cursor` with the same role and status to retrieve the next page.
 - [T04a] Protected HTTP routes and GET `/ws` use access tokens. POST `/auth/refresh` uses refresh tokens. Existing paths, response bodies, and token lifetimes are unchanged. Flutter should continue sending each credential to its intended endpoint.
 - [T04b] POST `/auth/signup`, `/auth/signin`, and `/auth/refresh` accept optional `X-Refresh-Rotation: 1`. A rotation-aware client must replace its saved tokens together after each refresh and serialize refresh calls. Older clients can omit the header and continue using a reusable refresh token. POST `/auth/logout` revokes the caller's family. POST `/auth/logout-all` revokes the caller's refresh families across devices.
+- [T04c] GET `/me` returns the signed-in profile. Its 401 uses `error.code`. Existing routes keep the string `error` and add `code` plus `X-Auth-Error-Code`. On `token_expired`, a rotation-aware client can refresh once and retry. Rotating sessions use 15-minute access tokens. Older clients retain the original 24-hour lifetime until they opt in.
 - [T05a] A ride may expire or complete during a background sweep. GET `/rides/active` stops listing completed rides, and GET `/rides/history` includes them. Existing clients continue to receive the same status values and response fields.
 
 ## T01a probe examples
@@ -151,6 +152,15 @@ curl -i -X POST -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/auth
 
 Each sign-in creates a separate family. Rotation replaces the refresh token, and replaying the previous token revokes its family. A valid token in the legacy user column is imported as a hash on first refresh. Until that exchange, the old token remains in its existing column.
 
+## T04c profile example
+
+```sh
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/me"
+curl -i -H "Authorization: Bearer ${EXPIRED_ACCESS_TOKEN}" "${API_BASE_URL}/me"
+```
+
+The second request returns 401 with `error.code=token_expired`. Malformed or revoked credentials return `token_invalid`.
+
 ## T05a lifecycle examples
 
 ```sh
@@ -171,6 +181,12 @@ The worker runs at startup and every minute. It expires unstarted rides past dep
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-06 — T04c — done
+- Done: Added `GET /me`, distinct HTTP 401 codes, 15-minute access JWTs for rotating families, and a revocation check for family-bound HTTP access tokens. Legacy tokens without a family ID remain valid until their signed expiry.
+- Files touched: Server route wiring, auth handlers, HTTP auth and CORS middleware, JWT and refresh services, auth tests, OpenAPI, and task notes.
+- Verification: HTTP route tests passed for profile retrieval, both 401 codes, the legacy refresh flow, and rejection of a revoked session. Token claims confirmed both rollout lifetimes.
+- Next session should know: The 24-hour compatibility window remains for builds that omit the rotation capability. Use the same signing key across restarts.
 
 ### 2026-12-06 — T04b — done
 - Root cause: The backend overrode the user's refresh credential on every sign-in, so a second device could invalidate the first device's refresh.

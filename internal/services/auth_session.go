@@ -17,6 +17,14 @@ import (
 
 const refreshLifetime = 7 * 24 * time.Hour
 
+func accessLifetime(rotating bool) time.Duration {
+	if rotating {
+		return 15 * time.Minute
+	}
+	// Preserve the renewal window for existing clients during the opt-in rollout.
+	return 24 * time.Hour
+}
+
 func refreshDigest(token string) string {
 	hash := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(hash[:])
@@ -34,7 +42,7 @@ func (a *AuthSvc) issueSession(tx *gorm.DB, user models.User, rotating bool) (*m
 	if err != nil {
 		return nil, err
 	}
-	access, err := a.jwtSvc.genSessionAccess(int(user.ID), user.Email, family.ID, 24*time.Hour)
+	access, err := a.jwtSvc.genSessionAccess(int(user.ID), user.Email, family.ID, accessLifetime(family.Rotating))
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +104,7 @@ func (a *AuthSvc) Refresh(ctx context.Context, token string, rotating bool) (*mo
 				return err
 			}
 		}
-		response.Token, err = a.jwtSvc.genSessionAccess(int(user.ID), user.Email, family.ID, 24*time.Hour)
+		response.Token, err = a.jwtSvc.genSessionAccess(int(user.ID), user.Email, family.ID, accessLifetime(family.Rotating))
 		return err
 	})
 	if err != nil {

@@ -194,6 +194,18 @@ paths:
           description: Missing or invalid bearer token.
         '500':
           description: Ride history could not be retrieved.
+  /me:
+    get:
+      summary: Retrieve the currently signed-in user
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The current user's profile in data.
+        '401':
+          $ref: '#/components/responses/AuthFailure'
+        '404':
+          description: The user no longer exists.
   /auth/profile:
     get:
       summary: Retrieve the authenticated user's profile
@@ -203,7 +215,7 @@ paths:
         '200':
           description: Profile retrieved successfully.
         '401':
-          description: A valid access token is required.
+          $ref: '#/components/responses/LegacyAuthFailure'
         '404':
           description: The authenticated user no longer exists.
   /auth/signup:
@@ -262,7 +274,7 @@ paths:
         '400':
           description: A JSON refresh token is required.
         '401':
-          description: The refresh token is invalid, expired, revoked, or of the wrong type.
+          $ref: '#/components/responses/LegacyAuthFailure'
   /auth/logout:
     post:
       summary: Revoke the current session's refresh-token family
@@ -272,7 +284,7 @@ paths:
         '200':
           description: Logged out successfully.
         '401':
-          description: A valid access token is required.
+          $ref: '#/components/responses/LegacyAuthFailure'
   /auth/logout-all:
     post:
       summary: Revoke all refresh-token families for the caller
@@ -282,7 +294,7 @@ paths:
         '200':
           description: Logged out successfully.
         '401':
-          description: A valid access token is required.
+          $ref: '#/components/responses/AuthFailure'
   /ws:
     get:
       summary: Upgrade to the authenticated WebSocket
@@ -307,6 +319,33 @@ components:
       description: Send 1 when the client can persist a new refresh token. Rotation remains enabled for that session.
       schema: {type: string, enum: ['1']}
   responses:
+    AuthFailure:
+      description: The credential is expired, missing, invalid, or revoked.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error:
+                type: object
+                required: [code, message]
+                properties:
+                  code: {type: string, enum: [token_expired, token_invalid]}
+                  message: {type: string}
+    LegacyAuthFailure:
+      description: The credential is expired, missing, invalid, or revoked.
+      headers:
+        X-Auth-Error-Code:
+          schema: {type: string, enum: [token_expired, token_invalid]}
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, code]
+            properties:
+              error: {type: string}
+              code: {type: string, enum: [token_expired, token_invalid]}
     BodyTooLarge:
       description: HTTP 413. Request body exceeds 1 MiB.
       content:
@@ -332,7 +371,10 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: Use the access token for bearer authentication. Send the refresh token only to the refresh endpoint.
+      description: >
+        Use the access token for bearer authentication. Send the refresh token only
+        to the refresh endpoint. Rotating sessions issue 15-minute access tokens.
+        Existing non-rotating sessions keep the 24-hour access-token lifetime.
   schemas:
     RequestPolicyError:
       type: object

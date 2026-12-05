@@ -1,11 +1,11 @@
 package middleware
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
 	"mride-backend/internal/services"
-	"mride-backend/internal/utils"
 
 	"github.com/gin-gonic/gin"
 )
@@ -14,22 +14,19 @@ func AuthMiddleware(jwtSvc *services.JWTSvc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authHeader := c.GetHeader("Authorization")
 		if authHeader == "" {
-			utils.ErrJSON(c, http.StatusUnauthorized, "Authorization header required")
-			c.Abort()
+			WriteAuthFailure(c, services.ErrTokenInvalid, "Authorization header required")
 			return
 		}
 
 		tokenParts := strings.Split(authHeader, " ")
 		if len(tokenParts) != 2 || tokenParts[0] != "Bearer" {
-			utils.ErrJSON(c, http.StatusUnauthorized, "Invalid authorization format")
-			c.Abort()
+			WriteAuthFailure(c, services.ErrTokenInvalid, "Invalid authorization format")
 			return
 		}
 
-		claims, err := jwtSvc.ValidToken(tokenParts[1])
+		claims, err := jwtSvc.ValidateAccess(c.Request.Context(), tokenParts[1])
 		if err != nil {
-			utils.ErrJSON(c, http.StatusUnauthorized, "Invalid token")
-			c.Abort()
+			WriteAuthFailure(c, err, "Invalid token")
 			return
 		}
 
@@ -37,5 +34,23 @@ func AuthMiddleware(jwtSvc *services.JWTSvc) gin.HandlerFunc {
 		c.Set("email", claims.Email)
 		c.Set("session_id", claims.SessionID)
 		c.Next()
+	}
+}
+
+// WriteAuthFailure adds a code while preserving the string error on existing routes.
+func WriteAuthFailure(c *gin.Context, err error, message string) {
+	status, code := http.StatusUnauthorized, "token_invalid"
+	switch {
+	case errors.Is(err, services.ErrTokenExpired):
+		code = "token_expired"
+	case !errors.Is(err, services.ErrTokenInvalid):
+		status, code, message = http.StatusServiceUnavailable, "auth_unavailable", "Authentication temporarily unavailable"
+	}
+	c.Header("X-Auth-Error-Code", code)
+	switch c.FullPath() {
+	case "/me", "/auth/logout-all":
+		c.AbortWithStatusJSON(status, gin.H{"error": gin.H{"code": code, "message": message}})
+	default:
+		c.AbortWithStatusJSON(status, gin.H{"error": message, "code": code})
 	}
 }

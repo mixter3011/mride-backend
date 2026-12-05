@@ -1,8 +1,11 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"time"
+
+	"mride-backend/internal/models"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
@@ -76,6 +79,24 @@ func (j *JWTSvc) signToken(claims *Claims) (string, error) {
 
 func (j *JWTSvc) ValidToken(tokenStr string) (*Claims, error) {
 	return j.validateToken(tokenStr, tokenUseAccess)
+}
+
+// ValidateAccess also checks revocation for access tokens with a session ID.
+func (j *JWTSvc) ValidateAccess(ctx context.Context, token string) (*Claims, error) {
+	claims, err := j.ValidToken(token)
+	if err != nil || claims.SessionID == "" {
+		return claims, err
+	}
+	err = j.db.WithContext(ctx).Select("id").
+		Take(&models.AuthRefreshFamily{}, "id = ? AND user_id = ? AND revoked_at IS NULL",
+			claims.SessionID, claims.UserID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrTokenInvalid
+	}
+	if err != nil {
+		return nil, err
+	}
+	return claims, nil
 }
 
 func (j *JWTSvc) ValidRefreshToken(tokenStr string) (*Claims, error) {

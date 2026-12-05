@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"mride-backend/internal/middleware"
 	"mride-backend/internal/models"
 	"mride-backend/internal/services"
 	"mride-backend/internal/utils"
@@ -81,6 +82,10 @@ func (h *AuthHandler) GetProfile(c *gin.Context) {
 
 	user, err := h.authSvc.GetUserByID(userID.(int))
 	if err != nil {
+		if c.FullPath() == "/me" {
+			c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "user_not_found", "message": "User not found"}})
+			return
+		}
 		utils.ErrJSON(c, http.StatusNotFound, "User not found")
 		return
 	}
@@ -327,7 +332,7 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 
 	response, err := h.authSvc.Refresh(c.Request.Context(), req.RefreshToken, c.GetHeader("X-Refresh-Rotation") == "1")
 	if errors.Is(err, services.ErrTokenInvalid) || errors.Is(err, services.ErrTokenExpired) {
-		utils.ErrJSON(c, http.StatusUnauthorized, "Invalid refresh token")
+		middleware.WriteAuthFailure(c, err, "Invalid refresh token")
 		return
 	}
 	if err != nil {
