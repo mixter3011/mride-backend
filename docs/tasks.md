@@ -18,7 +18,11 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T01d | Configure body limits, centralize CORS, and rate-limit `/auth/*` | [x] | T01b | Tests cover oversized bodies, CORS behavior, and auth request throttling |
 | T02 | Bug: joined ride missing in home nearby card. Home/nearby returns the user's own upcoming rides first with `my_role` and `my_status`, never filtered by radius or seats | [x] | T00 | Integration test: user who joined a full ride sees it; response includes `my_role` |
 | T03 | Bug: history shows no past rides. `GET /rides/history?role=created\|joined&status=&cursor=&limit=` with cursor pagination, newest first | [x] | T00 | Tests cover both roles, completed/cancelled/expired, pagination |
-| T04 | Bug: login persistence. Access token (~15 min) + rotating refresh token (hashed in DB, family reuse detection), `/auth/refresh`, `/auth/logout`, `/auth/logout-all`, `GET /me`, 401 codes `token_expired`/`token_invalid`, stable JWT secret, WS closes with code 4401 on expiry | [ ] | T00 | Tests: refresh rotation, reuse revokes family, expired vs invalid codes; triage report states which side was at fault |
+| T04 | Login persistence (T04a–T04d) | [~] | T00 | Tests: refresh rotation, reuse revokes family, expired vs invalid codes; triage report states which side was at fault |
+| T04a | Require a persistent signing key and separate access and refresh JWT validation | [x] | T00 | Existing signed tokens work for their intended use, refresh tokens cannot authenticate API/WS requests, and validation distinguishes expired and invalid tokens |
+| T04b | Add hashed refresh-token families with an additive migration and wire rotation, reuse detection, and revocation into auth endpoints including `/auth/logout-all` | [ ] | T04a | Rotation returns a replacement, reuse revokes its family, other families stay independent, and current mobile builds have a compatible transition |
+| T04c | Add `GET /me`, HTTP 401 codes `token_expired` and `token_invalid`, and issue approximately 15-minute access tokens | [ ] | T04b | HTTP tests cover both 401 codes and the existing-client refresh flow |
+| T04d | Close WebSockets with code 4401 when their access token expires | [ ] | T04c | An authenticated connection closes at expiry and reconnects with a refreshed access token |
 | T05 | Ride lifecycle: status enum (scheduled, in_progress, completed, cancelled, expired) + background job that expires/completes past rides. Do not implement tracking | [ ] | T00 | Migration up/down; job test with fake clock |
 | T06 | Email guardrail: exact-domain check from env, applied before sending any OTP and on signup/login/reset; unique normalised email; OTP audit (hashed, 10 min, 5 attempts, resend limits, single use); `last_verified_at` + `REVERIFY_DAYS`; staging-only exact-address `TEST_EMAIL_ALLOWLIST` (ignored when `ENV=production`) | [ ] | T04 | Tests: lookalike domains rejected (`x@mriu.edu.in.evil.com`, subdomains), allowlist ignored in production; script lists legacy non-conforming accounts without deleting them |
 | T07 | Avatars (upload only): columns `avatar_key`, `avatar_source` (`upload`/`none`), `avatar_updated_at`; presigned upload (<=2 MB, jpeg/png/webp) that requires an authenticated session — the sign-up flow is signup -> OTP verify -> session issued -> optional photo step, so no unauthenticated uploads; confirm step (verify object exists, sniff real type, strip EXIF, resize 256x256 WebP, versioned key `avatars/{user}/{timestamp}.webp`, delete raw upload); `DELETE /me/avatar`; computed `avatar_url` (CloudFront URL) in `/me` and every user payload (chat list, ride cards, passengers); null means initials; upload rate limit (e.g. 5/hour/user); optional env flag `AVATAR_REQUIRED` (default false) that makes join/create ride return 403 `avatar_required` when no photo | [ ] | T04 | Tests with a mocked S3 client: oversized and wrong-type rejected, unauthenticated upload rejected, EXIF stripped, old object cleaned up on replace, `/me` returns `avatar_url`; client contract entries added |
@@ -44,6 +48,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T01d] The API returns `413 body_too_large` for bodies over 1 MiB. `/auth/*` shares a 20-request burst per client IP and refills one request per second. The auth limiter returns `429 rate_limited` with `Retry-After: 1`. Flutter can retry throttled auth requests after the indicated delay.
 - [T02] GET `/rides/nearby` — the caller's upcoming rides appear first, even if full or outside the search area. They include `my_role` (`driver` or `passenger`) and `my_status` (currently `active`). The fields are omitted for other rides. Breaking? No. Flutter may use the fields to identify existing rides.
 - [T03] GET `/rides/history` — new authenticated history endpoint. Breaking? No. To show history, Flutter sends `role=created` or `role=joined`, reads `data.rides`, and passes a nonempty `data.next_cursor` with the same role and status to retrieve the next page.
+- [T04a] Protected HTTP routes and GET `/ws` use access tokens. POST `/auth/refresh` uses refresh tokens. Existing paths, response bodies, and token lifetimes are unchanged. Flutter should continue sending each credential to its intended endpoint.
 
 ## T01a probe examples
 
@@ -116,6 +121,17 @@ curl -i --get -H "Authorization: Bearer ${ACCESS_TOKEN}" \
   "${API_BASE_URL}/rides/history"
 ```
 
+## T04a credential examples
+
+```sh
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/auth/profile"
+curl -i -H "Authorization: Bearer ${REFRESH_TOKEN}" "${API_BASE_URL}/auth/profile"
+curl -i -H 'Content-Type: application/json' \
+  --data "{\"refresh_token\":\"${REFRESH_TOKEN}\"}" "${API_BASE_URL}/auth/refresh"
+```
+
+The profile calls return 200 for a valid access token and 401 for a refresh token. A current refresh token belongs in the refresh request body. For a WebSocket handshake, use the access token with the T01c example.
+
 ## Open questions / blockers
 <!-- Agent records blockers here with the exact question. -->
 
@@ -125,6 +141,14 @@ curl -i --get -H "Authorization: Bearer ${ACCESS_TOKEN}" \
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-06 — T04a — done
+- Symptom and reproduction: In a local Gin fixture, `GET /auth/profile` with a refresh credential in the Bearer header returned 200 before the change. The same curl request returned 401 after the change. The curl fixture used a disposable test key and database.
+- Root cause and side at fault: The backend shared a JWT validator between access and refresh credentials. Separately, the login persistence code stores one refresh token per user and replaces it on sign-in, which can invalidate an earlier client's refresh token. Frontend token storage and retry behavior were outside this slice.
+- Fix and regression: New JWTs declare their purpose. Validation requires HS256 and an expiration, distinguishes valid expired tokens from invalid ones, and accepts old JWTs for their original purpose. The API requires `JWT_SECRET` at startup and rejects the previous fallback. `TestRefreshCredentialCannotAccessProfile` failed before the fix and passed afterwards.
+- Files touched: `cmd/server/main.go`, `internal/config/config.go`, `internal/config/config_test.go`, `internal/services/auth.go`, `internal/services/jwt.go`, `internal/services/jwt_test.go`, `internal/handlers/auth_test.go`, `.env.example`, `openapi.yaml`, and this file.
+- Verification: Build, vet, and the race-enabled Go suite passed, with five existing skips. The focused tests confirmed the configured-key requirement, legacy-token compatibility, refresh-route compatibility, and the difference between invalid and expired credentials.
+- Next session should know: Reuse the existing configured signing key across deploys. A deployment that used the previous built-in fallback needs a new key and a fresh sign-in. T04b–T04d still cover rotation, revocation, HTTP 401 codes, access lifetime, and socket expiry.
 
 ### 2026-12-06 — T01d — done
 - Done: Added the 1 MiB body limit for declared-length and chunked requests, kept browser CORS in Gin, and applied a shared per-IP auth rate limiter before both public and protected auth handlers.

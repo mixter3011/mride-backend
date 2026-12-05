@@ -8,14 +8,25 @@ import (
 	"gorm.io/gorm"
 )
 
+const (
+	tokenUseAccess  = "access"
+	tokenUseRefresh = "refresh"
+)
+
+var (
+	ErrTokenInvalid = errors.New("invalid token")
+	ErrTokenExpired = jwt.ErrTokenExpired
+)
+
 type JWTSvc struct {
 	secret []byte
 	db     *gorm.DB
 }
 
 type Claims struct {
-	UserID int    `json:"user_id"`
-	Email  string `json:"email"`
+	UserID   int    `json:"user_id"`
+	Email    string `json:"email"`
+	TokenUse string `json:"token_use,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -27,12 +38,22 @@ func NewJWTSvc(secret string, db *gorm.DB) *JWTSvc {
 }
 
 func (j *JWTSvc) GenToken(userID int, email string) (string, error) {
+	return j.signToken(userID, email, tokenUseAccess, 24*time.Hour)
+}
+
+func (j *JWTSvc) GenRefreshToken(userID int) (string, error) {
+	return j.signToken(userID, "", tokenUseRefresh, 7*24*time.Hour)
+}
+
+func (j *JWTSvc) signToken(userID int, email, tokenUse string, lifetime time.Duration) (string, error) {
+	now := time.Now()
 	claims := &Claims{
-		UserID: userID,
-		Email:  email,
+		UserID:   userID,
+		Email:    email,
+		TokenUse: tokenUse,
 		RegisteredClaims: jwt.RegisteredClaims{
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(24 * time.Hour)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
+			ExpiresAt: jwt.NewNumericDate(now.Add(lifetime)),
+			IssuedAt:  jwt.NewNumericDate(now),
 		},
 	}
 
@@ -41,31 +62,35 @@ func (j *JWTSvc) GenToken(userID int, email string) (string, error) {
 }
 
 func (j *JWTSvc) ValidToken(tokenStr string) (*Claims, error) {
-	claims := &Claims{}
-
-	token, err := jwt.ParseWithClaims(tokenStr, claims, func(token *jwt.Token) (interface{}, error) {
-		return j.secret, nil
-	})
-
-	if err != nil {
-		return nil, err
-	}
-
-	if !token.Valid {
-		return nil, errors.New("invalid token")
-	}
-
-	return claims, nil
+	return j.validateToken(tokenStr, tokenUseAccess)
 }
 
-func (j *JWTSvc) GenRefreshToken(userID int) (string, error) {
-	claims := &Claims{
-		UserID: userID,
-		RegisteredClaims: jwt.RegisteredClaims{
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(7 * 24 * time.Hour)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
-		},
+func (j *JWTSvc) ValidRefreshToken(tokenStr string) (*Claims, error) {
+	return j.validateToken(tokenStr, tokenUseRefresh)
+}
+
+func (j *JWTSvc) validateToken(tokenStr, expectedUse string) (*Claims, error) {
+	claims := &Claims{}
+	_, err := jwt.ParseWithClaims(tokenStr, claims, func(_ *jwt.Token) (interface{}, error) {
+		return j.secret, nil
+	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithExpirationRequired())
+	// The JWT parser checks the signature before evaluating the expiration.
+	if err != nil && (!errors.Is(err, jwt.ErrTokenExpired) || errors.Is(err, jwt.ErrTokenNotValidYet)) {
+		return nil, ErrTokenInvalid
 	}
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return token.SignedString(j.secret)
+	use := claims.TokenUse
+	if use == "" {
+		// Existing access tokens carry an email, while existing refresh tokens do not.
+		use = tokenUseRefresh
+		if claims.Email != "" {
+			use = tokenUseAccess
+		}
+	}
+	if claims.UserID <= 0 || use != expectedUse {
+		return nil, ErrTokenInvalid
+	}
+	if err != nil {
+		return nil, ErrTokenExpired
+	}
+	return claims, nil
 }

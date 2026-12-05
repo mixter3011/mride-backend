@@ -25,6 +25,9 @@ func main() {
 	gin.SetMode(gin.ReleaseMode)
 
 	cfg := config.Load()
+	if err := cfg.ValidateJWTSecret(); err != nil {
+		log.Fatal(err)
+	}
 	r := gin.New()
 	if err := middleware.ConfigureTrustedProxies(r, cfg.TrustedProxyIPs); err != nil {
 		log.Fatal(err)

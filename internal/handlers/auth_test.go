@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"mride-backend/internal/handlers"
+	"mride-backend/internal/middleware"
 	"mride-backend/internal/models"
 	"mride-backend/internal/services"
 	"mride-backend/internal/utils"
@@ -17,9 +18,43 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
+
+func TestRefreshCredentialCannotAccessProfile(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	require.NoError(t, db.AutoMigrate(&models.User{}))
+	user := models.User{Email: "member@example.test"}
+	require.NoError(t, db.Create(&user).Error)
+	jwt := services.NewJWTSvc("fixture-signing-key", db)
+	handler := handlers.NewAuthHandler(services.NewAuthSvc(db, jwt), nil)
+	router := gin.New()
+	router.GET("/auth/profile", middleware.AuthMiddleware(jwt), handler.GetProfile)
+
+	refresh, err := jwt.GenRefreshToken(int(user.ID))
+	require.NoError(t, err)
+	access, err := jwt.GenToken(int(user.ID), user.Email)
+	require.NoError(t, err)
+	for _, tt := range []struct {
+		token string
+		code  int
+	}{
+		{refresh, http.StatusUnauthorized},
+		{access, http.StatusOK},
+	} {
+		request := httptest.NewRequest(http.MethodGet, "/auth/profile", nil)
+		request.Header.Set("Authorization", "Bearer "+tt.token)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		require.Equal(t, tt.code, response.Code)
+	}
+}
 
 func setupRouterAndHandler(t *testing.T) (*gin.Engine, *services.AuthSvc) {
 	db, err := gorm.Open(sqlite.Open("file::memory:?cache=shared"), &gorm.Config{})

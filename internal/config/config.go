@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -30,7 +31,7 @@ func Load() *Config {
 
 	return &Config{
 		DBUrl:               getEnv("DB_URL", ""),
-		JWTSecret:           getEnv("JWT_SECRET", "default-secret"),
+		JWTSecret:           os.Getenv("JWT_SECRET"),
 		Port:                getEnv("PORT", "8080"),
 		TwilioSID:           getEnv("TWILIO_SID", ""),
 		TwilioToken:         getEnv("TWILIO_TOKEN", ""),
@@ -40,6 +41,15 @@ func Load() *Config {
 		FirebaseProjectID:   getEnv("FIREBASE_PROJECT_ID", "mride-51861"),
 		TrustedProxyIPs:     os.Getenv("TRUSTED_PROXY_IPS"),
 		CORSAllowedOrigins:  os.Getenv("CORS_ALLOWED_ORIGINS"),
+	}
+}
+
+func (c *Config) ValidateJWTSecret() error {
+	switch strings.TrimSpace(c.JWTSecret) {
+	case "", "default-secret":
+		return errors.New("JWT_SECRET must be set to a persistent signing key")
+	default:
+		return nil
 	}
 }
 

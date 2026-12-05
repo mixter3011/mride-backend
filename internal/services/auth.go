@@ -225,7 +225,7 @@ func (a *AuthSvc) VerifyPhone(userID int) error {
 }
 
 func (a *AuthSvc) ValidateRefreshToken(token string) (*Claims, error) {
-	claims, err := a.jwtSvc.ValidToken(token)
+	claims, err := a.jwtSvc.ValidRefreshToken(token)
 	if err != nil {
 		return nil, err
 	}

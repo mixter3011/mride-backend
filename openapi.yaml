@@ -193,6 +193,50 @@ paths:
           description: Missing or invalid bearer token.
         '500':
           description: Ride history could not be retrieved.
+  /auth/profile:
+    get:
+      summary: Retrieve the authenticated user's profile
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Profile retrieved successfully.
+        '401':
+          description: A valid access token is required.
+        '404':
+          description: The authenticated user no longer exists.
+  /auth/refresh:
+    post:
+      summary: Exchange the current refresh token for an access token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: {type: string}
+      responses:
+        '200':
+          description: Token refreshed successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: object
+                    required: [token]
+                    properties:
+                      token: {type: string}
+        '400':
+          description: A JSON refresh token is required.
+        '401':
+          description: The refresh token is invalid, expired, revoked, or of the wrong type.
   /ws:
     get:
       summary: Upgrade to the authenticated WebSocket
@@ -236,6 +280,7 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+      description: Use the access token for bearer authentication. Send the refresh token only to the refresh endpoint.
   schemas:
     RequestPolicyError:
       type: object
