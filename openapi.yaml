@@ -57,7 +57,79 @@ paths:
           description: The database accepted a ping within the readiness deadline.
         '503':
           description: The database is unavailable.
+  /rides/nearby:
+    get:
+      summary: List the caller's upcoming rides and nearby matches
+      description: >
+        Upcoming rides the caller drives or has actively joined appear first,
+        in departure order, regardless of radius, route deviation, or seat availability.
+        Other matching rides follow in match-score order.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: from_lat
+          in: query
+          schema: {type: number, minimum: -90, maximum: 90}
+        - name: from_lng
+          in: query
+          schema: {type: number, minimum: -180, maximum: 180}
+        - name: to_lat
+          in: query
+          schema: {type: number, minimum: -90, maximum: 90}
+        - name: to_lng
+          in: query
+          schema: {type: number, minimum: -180, maximum: 180}
+        - name: radius
+          in: query
+          description: Radius in kilometers.
+          schema: {type: number, default: 10}
+        - name: max_route_deviation_km
+          in: query
+          schema: {type: number, default: 3}
+      responses:
+        '200':
+          description: Nearby rides retrieved successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: array
+                    nullable: true
+                    items:
+                      type: object
+                      required: [ride, driver, available_seats, has_passengers]
+                      properties:
+                        ride: {type: object}
+                        driver: {type: object}
+                        available_seats: {type: integer}
+                        has_passengers: {type: boolean}
+                        match_score: {type: number}
+                        pickup_distance_km: {type: number}
+                        dropoff_distance_km: {type: number}
+                        my_role:
+                          type: string
+                          enum: [driver, passenger]
+                          description: Present for rides the caller drives or has actively joined.
+                        my_status:
+                          type: string
+                          example: active
+                          description: The ride status for its driver or the membership status for its passenger.
+        '400':
+          description: Coordinates are outside the accepted ranges.
+        '401':
+          description: Missing or invalid bearer token.
+        '500':
+          description: Failed to fetch nearby rides.
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
   schemas:
     ProbeStatus:
       type: object

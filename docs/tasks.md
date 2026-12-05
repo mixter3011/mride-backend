@@ -16,7 +16,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T01b | Configure trusted proxy IPs and real client IP logging | [ ] | T01a | Curl through Traefik shows the actual client IP in logs |
 | T01c | Configure WebSocket upgrade and compression exclusions for WS/SSE | [ ] | T01b | Commit final Traefik config; WebSocket stays open beyond the proxy idle interval with heartbeats |
 | T01d | Configure body limits, centralize CORS, and rate-limit `/auth/*` | [ ] | T01b | Tests cover oversized bodies, CORS behavior, and auth request throttling |
-| T02 | Bug: joined ride missing in home nearby card. Home/nearby returns the user's own upcoming rides first with `my_role` and `my_status`, never filtered by radius or seats | [ ] | T00 | Integration test: user who joined a full ride sees it; response includes `my_role` |
+| T02 | Bug: joined ride missing in home nearby card. Home/nearby returns the user's own upcoming rides first with `my_role` and `my_status`, never filtered by radius or seats | [x] | T00 | Integration test: user who joined a full ride sees it; response includes `my_role` |
 | T03 | Bug: history shows no past rides. `GET /rides/history?role=created\|joined&status=&cursor=&limit=` with cursor pagination, newest first | [ ] | T00 | Tests cover both roles, completed/cancelled/expired, pagination |
 | T04 | Bug: login persistence. Access token (~15 min) + rotating refresh token (hashed in DB, family reuse detection), `/auth/refresh`, `/auth/logout`, `/auth/logout-all`, `GET /me`, 401 codes `token_expired`/`token_invalid`, stable JWT secret, WS closes with code 4401 on expiry | [ ] | T00 | Tests: refresh rotation, reuse revokes family, expired vs invalid codes; triage report states which side was at fault |
 | T05 | Ride lifecycle: status enum (scheduled, in_progress, completed, cancelled, expired) + background job that expires/completes past rides. Do not implement tracking | [ ] | T00 | Migration up/down; job test with fake clock |
@@ -40,6 +40,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 <!-- Format: [T##] METHOD /path — what changed — breaking? yes/no — what the Flutter app must do -->
 
 - [T01a] GET/HEAD `/healthz`, `/readyz` — added unauthenticated probes for process liveness and database readiness — breaking? no — no Flutter change is required.
+- [T02] GET `/rides/nearby` — the caller's upcoming rides appear first, even if full or outside the search area. They include `my_role` (`driver` or `passenger`) and `my_status` (currently `active`). The fields are omitted for other rides. Breaking? No. Flutter may use the fields to identify existing rides.
 
 ## T01a probe examples
 
@@ -52,6 +53,13 @@ curl -i http://localhost:8080/readyz
 curl -I http://localhost:8080/readyz
 ```
 
+## T02 nearby ride example
+
+```sh
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  "${API_BASE_URL}/rides/nearby?from_lat=28.4&from_lng=77.3&to_lat=28.5&to_lng=77.4&radius=1"
+```
+
 ## Open questions / blockers
 <!-- Agent records blockers here with the exact question. -->
 
@@ -61,6 +69,14 @@ curl -I http://localhost:8080/readyz
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-05 — T02 — done
+- Symptom and reproduction: In an authenticated Gin loopback fixture with SQLite, the curl request above returned HTTP 200 and only unrelated nearby ride 1. The caller's full joined ride 2 and created ride 3 were both outside the radius.
+- Root cause and side at fault: The backend passed the caller ID to the nearby service, which ignored it and applied the same geographic filters to every ride.
+- Fix and regression: The backend now identifies the driver and active passenger membership before filtering and sorts the caller's rides by departure ahead of other matches. Curl returned IDs 2, 3, 1 after the fix. `TestNearbyRidesIncludesCallerRides` failed before the fix and passed afterwards. It covers a full joined ride, an owned ride, an ordinary match, and the exclusion of past and cancelled rides and inactive memberships from the caller's rides.
+- Files touched: `internal/services/ride.go`, `internal/models/ride.go`, `internal/handlers/ride_test.go`, `openapi.yaml`, `docs/tasks.md`.
+- Verification: Build, vet, and the race-enabled suite passed with five existing skips. OpenAPI YAML parsed successfully.
+- Open questions: No T02 blockers. The fixture tested the Go route directly. Traefik verification remains under T01.
 
 ### 2026-12-05 — T01a — done
 - Done: Added unauthenticated liveness and readiness routes with Gin route tests and an OpenAPI description. Both probes bypass the API rate limiter. Readiness uses a request-scoped database ping with a two-second timeout. Docker and deployment checks still use `/health`.

@@ -247,36 +247,53 @@ func (r *RideSvc) GetNearbyRides(userID uint, req models.NearbyRidesReq) ([]mode
 
 	var rideResponses []models.RideResp
 	for _, ride := range rides {
-		var joinedCount int64
-		r.db.Model(&models.RidePassenger{}).Where("ride_id = ? AND status = ?", ride.ID, "active").Count(&joinedCount)
-
-		fromDistance := r.calculateDistance(req.FromLatitude, req.FromLongitude, ride.FromLatitude, ride.FromLongitude)
-		toDistance := r.calculateDistance(req.ToLatitude, req.ToLongitude, ride.ToLatitude, ride.ToLongitude)
-
-		if fromDistance <= req.RadiusKM && toDistance <= req.RadiusKM {
-			ms := CalculateMatchScore(
-				req.FromLatitude, req.FromLongitude, req.ToLatitude, req.ToLongitude,
-				ride.FromLatitude, ride.FromLongitude, ride.ToLatitude, ride.ToLongitude,
-			)
-
-			if ms.RouteDeviation > req.MaxRouteDeviationKM {
-				continue
-			}
-
-			rideResponses = append(rideResponses, models.RideResp{
-				Ride:              ride,
-				User:              ride.User,
-				AvailableSeats:    ride.PassengerCount - int(joinedCount),
-				HasPassengers:     joinedCount > 0,
-				MatchScore:        ms.Score,
-				PickupDistanceKm:  ms.PickupDistance,
-				DropoffDistanceKm: ms.DropoffDistance,
-			})
+		var passengers struct {
+			JoinedCount int
+			CallerCount int
 		}
+		if err := r.db.Model(&models.RidePassenger{}).
+			Select("COUNT(*) AS joined_count, COUNT(CASE WHEN passenger_id = ? THEN 1 END) AS caller_count", userID).
+			Where("ride_id = ? AND status = ?", ride.ID, "active").
+			Scan(&passengers).Error; err != nil {
+			return nil, err
+		}
+
+		response := models.RideResp{
+			Ride:           ride,
+			User:           ride.User,
+			AvailableSeats: ride.PassengerCount - passengers.JoinedCount,
+			HasPassengers:  passengers.JoinedCount > 0,
+		}
+		switch {
+		case userID != 0 && ride.UserID == userID:
+			response.MyRole, response.MyStatus = "driver", ride.Status
+		case userID != 0 && passengers.CallerCount > 0:
+			response.MyRole, response.MyStatus = "passenger", "active"
+		}
+
+		ms := CalculateMatchScore(
+			req.FromLatitude, req.FromLongitude, req.ToLatitude, req.ToLongitude,
+			ride.FromLatitude, ride.FromLongitude, ride.ToLatitude, ride.ToLongitude,
+		)
+		withinRadius := ms.PickupDistance <= req.RadiusKM && ms.DropoffDistance <= req.RadiusKM
+		if response.MyRole == "" && (!withinRadius || ms.RouteDeviation > req.MaxRouteDeviationKM) {
+			continue
+		}
+		response.MatchScore = ms.Score
+		response.PickupDistanceKm = ms.PickupDistance
+		response.DropoffDistanceKm = ms.DropoffDistance
+		rideResponses = append(rideResponses, response)
 	}
 
-	sort.Slice(rideResponses, func(i, j int) bool {
-		return rideResponses[i].MatchScore < rideResponses[j].MatchScore
+	sort.SliceStable(rideResponses, func(i, j int) bool {
+		first, second := rideResponses[i], rideResponses[j]
+		if (first.MyRole == "") != (second.MyRole == "") {
+			return first.MyRole != ""
+		}
+		if first.MyRole != "" {
+			return first.Ride.DepartureTime.Before(second.Ride.DepartureTime)
+		}
+		return first.MatchScore < second.MatchScore
 	})
 
 	return rideResponses, nil

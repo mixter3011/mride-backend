@@ -77,6 +77,8 @@ type RideResp struct {
 	MatchScore        float64 `json:"match_score,omitempty"`
 	PickupDistanceKm  float64 `json:"pickup_distance_km,omitempty"`
 	DropoffDistanceKm float64 `json:"dropoff_distance_km,omitempty"`
+	MyRole            string  `json:"my_role,omitempty"`
+	MyStatus          string  `json:"my_status,omitempty"`
 }
 type JoinedRidesResp struct {
 	CreatedRides []RideResp `json:"created_rides"`

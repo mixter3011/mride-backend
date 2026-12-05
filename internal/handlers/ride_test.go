@@ -9,12 +9,85 @@ import (
 	"testing"
 	"time"
 
+	"mride-backend/internal/middleware"
 	"mride-backend/internal/models"
+	"mride-backend/internal/services"
+	"mride-backend/internal/testutils"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
+
+func TestNearbyRidesIncludesCallerRides(t *testing.T) {
+	db := testutils.SetupTestDB(t, &models.User{}, &models.Ride{}, &models.RidePassenger{})
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+
+	now := time.Now()
+	rider := models.User{Email: "rider@example.test"}
+	driver := models.User{Email: "driver@example.test"}
+	require.NoError(t, db.Create(&rider).Error)
+	require.NoError(t, db.Create(&driver).Error)
+
+	ride := func(owner uint, departure time.Time, status string, nearby bool) uint {
+		entry := models.Ride{UserID: owner, PassengerCount: 1, DepartureTime: departure, Status: status,
+			FromLatitude: 19.0, FromLongitude: 72.8, ToLatitude: 19.1, ToLongitude: 72.9}
+		if nearby {
+			entry.FromLatitude, entry.FromLongitude = 28.4, 77.3
+			entry.ToLatitude, entry.ToLongitude = 28.5, 77.4
+		}
+		require.NoError(t, db.Create(&entry).Error)
+		return entry.ID
+	}
+	nearbyID := ride(driver.ID, now.Add(time.Hour), "active", true)
+	joinedID := ride(driver.ID, now.Add(2*time.Hour), "active", false)
+	ownedID := ride(rider.ID, now.Add(3*time.Hour), "active", false)
+	ride(rider.ID, now.Add(-time.Hour), "active", true)
+	ride(rider.ID, now.Add(time.Hour), "cancelled", true)
+	inactiveID := ride(driver.ID, now.Add(time.Hour), "active", false)
+	require.NoError(t, db.Create(&models.RidePassenger{RideID: joinedID, PassengerID: rider.ID, Status: "active"}).Error)
+	require.NoError(t, db.Create(&models.RidePassenger{RideID: inactiveID, PassengerID: rider.ID, Status: "left"}).Error)
+
+	jwt := services.NewJWTSvc("test-signing-key", db)
+	token, err := jwt.GenToken(int(rider.ID), rider.Email)
+	require.NoError(t, err)
+	router := gin.New()
+	handler := NewRideHandler(services.NewRideSvc(db, nil, nil))
+	router.GET("/rides/nearby", middleware.AuthMiddleware(jwt), handler.GetNearbyRides)
+	req := httptest.NewRequest(http.MethodGet,
+		"/rides/nearby?from_lat=28.4&from_lng=77.3&to_lat=28.5&to_lng=77.4&radius=1", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp := httptest.NewRecorder()
+	router.ServeHTTP(resp, req)
+
+	require.Equal(t, http.StatusOK, resp.Code)
+	var body struct {
+		Data []struct {
+			Ride struct {
+				ID uint `json:"id"`
+			} `json:"ride"`
+			AvailableSeats int    `json:"available_seats"`
+			MyRole         string `json:"my_role"`
+			MyStatus       string `json:"my_status"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &body))
+	wantIDs := []uint{joinedID, ownedID, nearbyID}
+	require.Len(t, body.Data, len(wantIDs))
+	for i, id := range wantIDs {
+		require.Equal(t, id, body.Data[i].Ride.ID)
+	}
+	require.Zero(t, body.Data[0].AvailableSeats)
+	require.Equal(t, "passenger", body.Data[0].MyRole)
+	require.Equal(t, "driver", body.Data[1].MyRole)
+	require.Equal(t, "active", body.Data[0].MyStatus)
+	require.Equal(t, "active", body.Data[1].MyStatus)
+	require.Empty(t, body.Data[2].MyRole)
+	require.Empty(t, body.Data[2].MyStatus)
+}
 
 type ErrorResponse struct {
 	Error string `json:"error"`
