@@ -1,0 +1,60 @@
+Status legend: `[ ]` todo · `[~]` partial · `[x]` done · `[!]` blocked · `[-]` on hold (do not start)
+The user adds new tasks at the bottom of the task table. The agent updates statuses and the sections below it.
+
+## Fixed decisions (summary; full list in AGENTS.md)
+- Domain `mriu.edu.in` (env `ALLOWED_EMAIL_DOMAINS`) · institute email + password + OTP login · Traefik · DigitalOcean · AWS S3 (private account) · FCM via `mridefront` · tracking out of scope.
+- Driver verification v1 = OCR + rule checks + admin review. A paid provider plugs in later via an interface; use a mock until then.
+- Profile photos: user upload only (optional step right after sign-up OTP verification, and from the profile page); no photo -> `avatar_url` is null and the client shows initials. Google Workspace photo import, Google ID-token import, and Gravatar are ON HOLD (the university has not granted the service-account allowance) — do not build them.
+
+## Tasks
+
+| ID | Task | Status | Depends on | Acceptance criteria |
+|----|------|--------|-----------|---------------------|
+| T00 | Repo recon: write `docs/architecture.md` (<=15 lines: framework, DB access, auth/OTP, rides/passengers/chat/notifications model, WebSocket auth, Traefik config, FCM) | [~] | - | File exists, accurate, lists unknowns |
+| T01 | Traefik/proxy: trusted proxy IPs and real client IP, `/healthz` + `/readyz`, WS upgrade works, no compress on WS/SSE, body limits, one place for CORS, rate-limit middleware on `/auth/*` | [ ] | T00 | Final labels/dynamic config committed; curl shows real client IP in logs; WS stays open > proxy idle timeout with heartbeats |
+| T02 | Bug: joined ride missing in home nearby card. Home/nearby returns the user's own upcoming rides first with `my_role` and `my_status`, never filtered by radius or seats | [ ] | T00 | Integration test: user who joined a full ride sees it; response includes `my_role` |
+| T03 | Bug: history shows no past rides. `GET /rides/history?role=created\|joined&status=&cursor=&limit=` with cursor pagination, newest first | [ ] | T00 | Tests cover both roles, completed/cancelled/expired, pagination |
+| T04 | Bug: login persistence. Access token (~15 min) + rotating refresh token (hashed in DB, family reuse detection), `/auth/refresh`, `/auth/logout`, `/auth/logout-all`, `GET /me`, 401 codes `token_expired`/`token_invalid`, stable JWT secret, WS closes with code 4401 on expiry | [ ] | T00 | Tests: refresh rotation, reuse revokes family, expired vs invalid codes; triage report states which side was at fault |
+| T05 | Ride lifecycle: status enum (scheduled, in_progress, completed, cancelled, expired) + background job that expires/completes past rides. Do not implement tracking | [ ] | T00 | Migration up/down; job test with fake clock |
+| T06 | Email guardrail: exact-domain check from env, applied before sending any OTP and on signup/login/reset; unique normalised email; OTP audit (hashed, 10 min, 5 attempts, resend limits, single use); `last_verified_at` + `REVERIFY_DAYS`; staging-only exact-address `TEST_EMAIL_ALLOWLIST` (ignored when `ENV=production`) | [ ] | T04 | Tests: lookalike domains rejected (`x@mriu.edu.in.evil.com`, subdomains), allowlist ignored in production; script lists legacy non-conforming accounts without deleting them |
+| T07 | Avatars (upload only): columns `avatar_key`, `avatar_source` (`upload`/`none`), `avatar_updated_at`; presigned upload (<=2 MB, jpeg/png/webp) that requires an authenticated session — the sign-up flow is signup -> OTP verify -> session issued -> optional photo step, so no unauthenticated uploads; confirm step (verify object exists, sniff real type, strip EXIF, resize 256x256 WebP, versioned key `avatars/{user}/{timestamp}.webp`, delete raw upload); `DELETE /me/avatar`; computed `avatar_url` (CloudFront URL) in `/me` and every user payload (chat list, ride cards, passengers); null means initials; upload rate limit (e.g. 5/hour/user); optional env flag `AVATAR_REQUIRED` (default false) that makes join/create ride return 403 `avatar_required` when no photo | [ ] | T04 | Tests with a mocked S3 client: oversized and wrong-type rejected, unauthenticated upload rejected, EXIF stripped, old object cleaned up on replace, `/me` returns `avatar_url`; client contract entries added |
+| T08 | ON HOLD: Google-based avatar sources (Workspace directory via service account, Google ID-token import, Gravatar). Waiting for the university to approve domain-wide delegation. Do not start. | [-] | T07 | — |
+| T09 | Nearby rides: `GET /rides/nearby` (PostGIS or bbox + haversine), radius/time window, ranking, `heading_deg`, `distance_m`, `is_live=false`, `my_role`, cap 30, ETag; empty list when none; never fabricate rides | [ ] | T02 | Tests for radius, window, exclusion of cancelled/expired, own rides included |
+| T10 | Places: `/places/saved` CRUD, `/places/campus`, `/places/recent`; single source of truth for pickup/destination (address text + coordinates) in the ride model; settings return addresses, not bare coordinates | [ ] | T00 | Migration; tests; no duplicate pickup/destination fields remain |
+| T11 | Driver documents (schema + endpoints): `driver_profiles`, `driver_documents`, `vehicles`; private docs bucket upload-url (<=10 MB, jpeg/png/pdf), `submit`, `GET /driver/status`; document numbers encrypted at rest; audit log | [ ] | T07 | Tests; raw numbers never in logs or passenger responses |
+| T12 | Verification v1: OCR sidecar (open-source) -> extract name, number, expiry, plate -> rule checks (format, not expired, name fuzzy-match, RC plate = vehicle plate, duplicate document hash across accounts, blur/screenshot rejection) -> status `needs_review`; admin endpoints to list/approve/reject documents and to remove a user's avatar, behind a feature flag; `VerificationProvider` interface + mock for a paid API later; nightly expiry job with 14/7/1-day reminders | [ ] | T11 | Tests with sample fixtures; provider errors never auto-reject; status label rules from AGENTS.md respected |
+| T13 | Ride creation gate and passenger view: `POST /rides` returns 403 `driver_not_verified` unless driver is approved and plate matches approved RC; `GET /rides/{id}/driver-verification` returns only the safe summary | [ ] | T12 | IDOR + leakage tests (no images, numbers, DOB, addresses) |
+| T14 | Notifications data model: typed rows, grouping of consecutive unread chat messages, ISO-8601 UTC timestamps, find and fix the cause of "57w ago" values, endpoints (list, read, read-all, unread-count) with `deep_link`; chat list includes route, departure time, role, ride status, unread count, counterpart name and `avatar_url` | [ ] | T04 | Tests; old malformed rows handled |
+| T15 | FCM audit: `device_tokens` table, upsert on register, prune unregistered tokens, remove on logout, credentials from env; document the APNs key upload for the new iOS app and pruning of tokens from `com.example.mride` | [ ] | T04 | Tests with a fake sender; docs note added |
+| T16 | Hardening: app-level rate limits (auth/OTP/documents), security headers, request size limits, graceful shutdown (drain WebSockets), authorisation sweep with IDOR tests, `Idempotency-Key` on create/join/leave, row lock around seat decrement | [ ] | T06, T13 | Concurrent-join test cannot overbook; IDOR tests pass |
+| T17 | Finalise: `openapi.yaml` for all new/changed endpoints, complete `.env.example`, curl examples, final "Client contract changes", list of deferred items and hooks | [ ] | all | Spec validates; env vars all documented |
+
+## Deferred (do not start)
+Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
+
+## Client contract changes (agent appends as it goes)
+<!-- Format: [T##] METHOD /path — what changed — breaking? yes/no — what the Flutter app must do -->
+
+## Open questions / blockers
+<!-- Agent records blockers here with the exact question. -->
+
+- [T00] What repository-supported lint or vet command should be documented?
+- [T00] Is there a standalone migration command? The API currently runs GORM AutoMigrate on startup.
+- [T00] Is there a documented local startup command or Compose stack? The repository identifies `./cmd/server` and includes production Compose definitions.
+- [T00] Do the live Traefik settings match the checked-in Compose definitions?
+
+## Handoff notes (newest first; one entry per session)
+
+### 2026-12-05 — T00 — partial
+- Done: Documented the architecture and recorded the build and test commands from CI. Marked missing workflow commands as NOT FOUND.
+- Files touched: `AGENTS.md`, `docs/architecture.md`, `docs/tasks.md`.
+- Next session should know: The single build and test attempts hit `no space left on device` during compilation. Standalone `go vet ./...` exited 1 without captured diagnostics. Verification remains pending.
+- Open questions: See the T00 entries above.
+
+<!-- Format:
+### YYYY-MM-DD — T## — status
+- Done:
+- Files touched:
+- Next session should know:
+- Open questions:
+-->
