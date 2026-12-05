@@ -28,9 +28,11 @@ func TestRideLifecycleWithFakeClock(t *testing.T) {
 		return ride
 	}
 	past := makeRide("active", now.Add(-time.Minute), nil, 0)
+	scheduled := makeRide("scheduled", now.Add(-time.Minute), nil, 0)
 	atDeparture := makeRide("active", now, nil, 0)
 	future := makeRide("active", now.Add(time.Hour), nil, 0)
 	due := makeRide("started", started, &started, 30)
+	inProgress := makeRide("in_progress", started, &started, 30)
 	notDue := makeRide("started", started, &started, 31)
 	missingTiming := makeRide("started", started, nil, 30)
 	invalidDuration := makeRide("started", started, &started, 0)
@@ -53,6 +55,8 @@ func TestRideLifecycleWithFakeClock(t *testing.T) {
 	require.NotNil(t, completed.CompletedAt)
 	require.True(t, completed.CompletedAt.Equal(clock()))
 	check(past.ID, "expired")
+	check(scheduled.ID, "expired")
+	check(inProgress.ID, "completed")
 	check(atDeparture.ID, "active")
 	check(future.ID, "active")
 	check(notDue.ID, "started")

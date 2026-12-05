@@ -23,9 +23,9 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T04b | Add hashed refresh-token families with an additive migration and wire rotation, reuse detection, and revocation into auth endpoints including `/auth/logout-all` | [x] | T04a | Rotation returns a replacement, reuse revokes its family, other families stay independent, and current mobile builds have a compatible transition |
 | T04c | Add `GET /me`, HTTP 401 codes `token_expired` and `token_invalid`, and issue approximately 15-minute access tokens | [x] | T04b | HTTP tests cover both 401 codes and the existing-client refresh flow |
 | T04d | Close WebSockets with code 4401 when their access token expires | [x] | T04c | An authenticated connection closes at expiry and reconnects with a refreshed access token |
-| T05 | Ride lifecycle (T05a–T05b) | [~] | T00 | Migration up/down and worker tests with a fake clock |
+| T05 | Ride lifecycle (T05a–T05b) | [x] | T00 | Migration up/down and worker tests with a fake clock |
 | T05a | Run a recurring worker that expires unstarted rides and completes overdue started rides | [x] | T00 | Fake-clock tests cover boundaries, batch processing, and repeat runs. Completed rides appear in history |
-| T05b | Add reversible enum storage for scheduled, in_progress, completed, cancelled, and expired | [ ] | T05a | Numbered additive up/down migration with indexed lifecycle reads and a compatibility path for existing rows and mobile status fields |
+| T05b | Add reversible enum storage for scheduled, in_progress, completed, cancelled, and expired | [x] | T05a | Numbered additive up/down migration with indexed lifecycle reads and a compatibility path for existing rows and mobile status fields |
 | T06 | Email guardrail: exact-domain check from env, applied before sending any OTP and on signup/login/reset; unique normalised email; OTP audit (hashed, 10 min, 5 attempts, resend limits, single use); `last_verified_at` + `REVERIFY_DAYS`; staging-only exact-address `TEST_EMAIL_ALLOWLIST` (ignored when `ENV=production`) | [ ] | T04 | Tests: lookalike domains rejected (`x@mriu.edu.in.evil.com`, subdomains), allowlist ignored in production; script lists legacy non-conforming accounts without deleting them |
 | T07 | Avatars (upload only): columns `avatar_key`, `avatar_source` (`upload`/`none`), `avatar_updated_at`; presigned upload (<=2 MB, jpeg/png/webp) that requires an authenticated session — the sign-up flow is signup -> OTP verify -> session issued -> optional photo step, so no unauthenticated uploads; confirm step (verify object exists, sniff real type, strip EXIF, resize 256x256 WebP, versioned key `avatars/{user}/{timestamp}.webp`, delete raw upload); `DELETE /me/avatar`; computed `avatar_url` (CloudFront URL) in `/me` and every user payload (chat list, ride cards, passengers); null means initials; upload rate limit (e.g. 5/hour/user); optional env flag `AVATAR_REQUIRED` (default false) that makes join/create ride return 403 `avatar_required` when no photo | [ ] | T04 | Tests with a mocked S3 client: oversized and wrong-type rejected, unauthenticated upload rejected, EXIF stripped, old object cleaned up on replace, `/me` returns `avatar_url`; client contract entries added |
 | T08 | ON HOLD: Google-based avatar sources (Workspace directory via service account, Google ID-token import, Gravatar). Waiting for the university to approve domain-wide delegation. Do not start. | [-] | T07 | — |
@@ -55,6 +55,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T04c] GET `/me` returns the signed-in profile. Its 401 uses `error.code`. Existing routes keep the string `error` and add `code` plus `X-Auth-Error-Code`. On `token_expired`, a rotation-aware client can refresh once and retry. Rotating sessions use 15-minute access tokens. Older clients retain the original 24-hour lifetime until they opt in.
 - [T04d] GET `/ws` closes an upgraded connection at access-token expiry with code 4401. Flutter can refresh once and reconnect with the new access token. A revoked family cannot open another socket.
 - [T05a] A ride may expire or complete during a background sweep. GET `/rides/active` stops listing completed rides, and GET `/rides/history` includes them. Existing clients continue to receive the same status values and response fields.
+- [T05b] The PostgreSQL lifecycle enum is internal. Existing ride responses keep the same fields and status values.
 
 ## T01a probe examples
 
@@ -177,15 +178,27 @@ curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/ride/${RIDE_
 
 The worker runs at startup and every minute. It expires unstarted rides past departure and completes started rides once the recorded estimate has elapsed. A started ride needs a start time and an estimated duration from 1 to 600 minutes to complete automatically.
 
+## T04b and T05b migration rollout
+
+Before deploying, take and verify a fresh PostgreSQL backup using the T01d command. The API applies migrations 000001 and 000002 at startup after GORM initialization. Startup backfills the enum in batches of 1,000 rides and preserves unknown legacy states for review. The lifecycle trigger keeps the enum synchronized as the legacy status changes.
+
+Keep the migration schema in place when rolling the binary back. An older binary cannot refresh sessions issued by the hashed-family implementation, so affected clients would need to sign in again after that rollback.
+
 ## Open questions / blockers
 <!-- Agent records blockers here with the exact question. -->
 
 - [T00] What repository-supported lint or vet command should be documented?
-- [T00] Is there a standalone migration command? The API currently runs GORM AutoMigrate on startup.
 - [T00] Is there a documented local startup command or Compose stack? The repository identifies `./cmd/server` and includes production Compose definitions.
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-06 — T05b — done
+- Done: Added numbered migration 000002 with the PostgreSQL enum, indexed lifecycle reads, a synchronization trigger, and a down file. The backfill is restartable and preserves legacy status and timestamps. The PostgreSQL worker filters on the enum. Existing mobile JSON remains compatible.
+- Verification: Disposable PostgreSQL 15 verified the actual startup migration, all five mappings, indexes, a repeated run over more than 1,000 existing rides, trigger behavior, and timed worker transitions. Down SQL was reviewed and was not executed.
+- Combined verification: Build, vet, and the full race-enabled Go suite passed, with five existing skips. The suite covers refresh rotation and replay, HTTP 401 codes, WebSocket expiry and reconnect, and fake-clock lifecycle tests.
+- Files touched: Numbered lifecycle migration, database startup/backfill, ride lifecycle worker and tests, architecture, repository commands, and task notes.
+- Next session should know: Read the migration rollout instructions above. No production database was touched.
 
 ### 2026-12-06 — T04d — done
 - Done: Shared middleware validates all existing WebSocket credential transports, rejects revoked sessions at handshake, and passes the signed expiry to the connection. The write pump closes with code 4401 when that instant arrives.

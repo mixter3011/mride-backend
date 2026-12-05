@@ -14,6 +14,13 @@ import (
 
 const rideLifecycleBatchSize = 100
 
+func rideLifecycleState(db *gorm.DB, canonical, legacy string) *gorm.DB {
+	if db.Dialector.Name() == "postgres" {
+		return db.Where("lifecycle_status = ?", canonical)
+	}
+	return db.Where("status IN ?", []string{legacy, canonical})
+}
+
 // ReconcileRideLifecycle applies the time-based transitions using one clock
 // reading for the entire sweep.
 func (r *RideSvc) ReconcileRideLifecycle(ctx context.Context, now time.Time) error {
@@ -23,10 +30,12 @@ func (r *RideSvc) ReconcileRideLifecycle(ctx context.Context, now time.Time) err
 
 func (r *RideSvc) expireUnstartedRides(ctx context.Context, now time.Time) error {
 	db := r.db.WithContext(ctx)
-	const pastDeparture = "status = ? AND departure_time < ? AND started_at IS NULL AND completed_at IS NULL"
 	for {
-		ids := db.Model(&models.Ride{}).Select("id").Where(pastDeparture, "active", now).Order("id").Limit(rideLifecycleBatchSize)
-		result := db.Model(&models.Ride{}).Where("id IN (?)", ids).Where(pastDeparture, "active", now).
+		scheduled := rideLifecycleState(db.Model(&models.Ride{}), "scheduled", "active").
+			Where("departure_time < ? AND started_at IS NULL AND completed_at IS NULL", now).
+			Session(&gorm.Session{})
+		ids := scheduled.Select("id").Order("id").Limit(rideLifecycleBatchSize)
+		result := scheduled.Where("id IN (?)", ids).
 			Updates(map[string]any{"status": "expired", "updated_at": now.UTC()})
 		if result.Error != nil || result.RowsAffected < rideLifecycleBatchSize {
 			return result.Error
@@ -39,9 +48,10 @@ func (r *RideSvc) completeOverdueRides(ctx context.Context, now time.Time) error
 	var firstErr error
 	for {
 		var rides []models.Ride
-		err := r.db.WithContext(ctx).
+		started := rideLifecycleState(r.db.WithContext(ctx), "in_progress", "started")
+		err := started.
 			Select("id", "user_id", "started_at", "estimated_duration").
-			Where("id > ? AND status = ? AND completed_at IS NULL", lastID, "started").
+			Where("id > ? AND completed_at IS NULL", lastID).
 			Where("started_at <= ? AND estimated_duration BETWEEN ? AND ?", now, 1, 600).
 			Order("id").Limit(rideLifecycleBatchSize).Find(&rides).Error
 		if err != nil {
@@ -66,10 +76,13 @@ func (r *RideSvc) completeRide(ctx context.Context, ride models.Ride, now time.T
 	var changed bool
 	var passengers []models.RidePassenger
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		update := tx.Model(&models.Ride{}).Where("id = ? AND status = ? AND completed_at IS NULL", ride.ID, "started")
+		update := tx.Model(&models.Ride{}).Where("id = ? AND completed_at IS NULL", ride.ID)
 		if automatic {
 			// The estimate must still match the snapshot used to decide the ride was due.
-			update = update.Where("started_at = ? AND estimated_duration = ?", *ride.StartedAt, ride.EstimatedDuration)
+			update = rideLifecycleState(update, "in_progress", "started").
+				Where("started_at = ? AND estimated_duration = ?", *ride.StartedAt, ride.EstimatedDuration)
+		} else {
+			update = update.Where("status = ?", "started")
 		}
 		result := update.Updates(map[string]any{
 			"status": "completed", "completed_at": now.UTC(), "updated_at": now.UTC(),
