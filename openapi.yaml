@@ -124,6 +124,64 @@ paths:
           description: Missing or invalid bearer token.
         '500':
           description: Failed to fetch nearby rides.
+  /rides/history:
+    get:
+      summary: List the caller's ride history
+      description: >
+        Returns retained completed, cancelled, and expired rides ordered by departure
+        time and then ride ID, both descending. Past active or scheduled rides are
+        reported as expired.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: role
+          in: query
+          required: true
+          schema: {type: string, enum: [created, joined]}
+        - name: status
+          in: query
+          schema: {type: string, enum: ['', completed, cancelled, expired]}
+        - name: cursor
+          in: query
+          description: Pass the previous page's next_cursor with the same role and status filters.
+          schema: {type: string, maxLength: 512}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+      responses:
+        '200':
+          description: Ride history retrieved successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: object
+                    required: [rides, next_cursor]
+                    properties:
+                      rides:
+                        type: array
+                        items:
+                          type: object
+                          required: [id, from_location, to_location, departure_time, status]
+                          properties:
+                            id: {type: integer}
+                            from_location: {type: string}
+                            to_location: {type: string}
+                            departure_time: {type: string, format: date-time}
+                            status: {type: string, enum: [completed, cancelled, expired]}
+                      next_cursor:
+                        type: string
+                        description: Empty when the last page has been reached.
+        '400':
+          description: Invalid role, status, limit, or cursor.
+        '401':
+          description: Missing or invalid bearer token.
+        '500':
+          description: Ride history could not be retrieved.
 components:
   securitySchemes:
     bearerAuth:

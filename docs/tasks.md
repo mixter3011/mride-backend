@@ -17,7 +17,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T01c | Configure WebSocket upgrade and compression exclusions for WS/SSE | [ ] | T01b | Commit final Traefik config; WebSocket stays open beyond the proxy idle interval with heartbeats |
 | T01d | Configure body limits, centralize CORS, and rate-limit `/auth/*` | [ ] | T01b | Tests cover oversized bodies, CORS behavior, and auth request throttling |
 | T02 | Bug: joined ride missing in home nearby card. Home/nearby returns the user's own upcoming rides first with `my_role` and `my_status`, never filtered by radius or seats | [x] | T00 | Integration test: user who joined a full ride sees it; response includes `my_role` |
-| T03 | Bug: history shows no past rides. `GET /rides/history?role=created\|joined&status=&cursor=&limit=` with cursor pagination, newest first | [ ] | T00 | Tests cover both roles, completed/cancelled/expired, pagination |
+| T03 | Bug: history shows no past rides. `GET /rides/history?role=created\|joined&status=&cursor=&limit=` with cursor pagination, newest first | [x] | T00 | Tests cover both roles, completed/cancelled/expired, pagination |
 | T04 | Bug: login persistence. Access token (~15 min) + rotating refresh token (hashed in DB, family reuse detection), `/auth/refresh`, `/auth/logout`, `/auth/logout-all`, `GET /me`, 401 codes `token_expired`/`token_invalid`, stable JWT secret, WS closes with code 4401 on expiry | [ ] | T00 | Tests: refresh rotation, reuse revokes family, expired vs invalid codes; triage report states which side was at fault |
 | T05 | Ride lifecycle: status enum (scheduled, in_progress, completed, cancelled, expired) + background job that expires/completes past rides. Do not implement tracking | [ ] | T00 | Migration up/down; job test with fake clock |
 | T06 | Email guardrail: exact-domain check from env, applied before sending any OTP and on signup/login/reset; unique normalised email; OTP audit (hashed, 10 min, 5 attempts, resend limits, single use); `last_verified_at` + `REVERIFY_DAYS`; staging-only exact-address `TEST_EMAIL_ALLOWLIST` (ignored when `ENV=production`) | [ ] | T04 | Tests: lookalike domains rejected (`x@mriu.edu.in.evil.com`, subdomains), allowlist ignored in production; script lists legacy non-conforming accounts without deleting them |
@@ -41,6 +41,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 - [T01a] GET/HEAD `/healthz`, `/readyz` — added unauthenticated probes for process liveness and database readiness — breaking? no — no Flutter change is required.
 - [T02] GET `/rides/nearby` — the caller's upcoming rides appear first, even if full or outside the search area. They include `my_role` (`driver` or `passenger`) and `my_status` (currently `active`). The fields are omitted for other rides. Breaking? No. Flutter may use the fields to identify existing rides.
+- [T03] GET `/rides/history` — new authenticated history endpoint. Breaking? No. To show history, Flutter sends `role=created` or `role=joined`, reads `data.rides`, and passes a nonempty `data.next_cursor` with the same role and status to retrieve the next page.
 
 ## T01a probe examples
 
@@ -60,6 +61,17 @@ curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" \
   "${API_BASE_URL}/rides/nearby?from_lat=28.4&from_lng=77.3&to_lat=28.5&to_lng=77.4&radius=1"
 ```
 
+## T03 ride history example
+
+```sh
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  "${API_BASE_URL}/rides/history?role=joined&status=completed&limit=20"
+curl -i --get -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  --data-urlencode "role=joined" --data-urlencode "status=completed" \
+  --data-urlencode "limit=20" --data-urlencode "cursor=${NEXT_CURSOR}" \
+  "${API_BASE_URL}/rides/history"
+```
+
 ## Open questions / blockers
 <!-- Agent records blockers here with the exact question. -->
 
@@ -69,6 +81,15 @@ curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" \
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-06 — T03 — done
+- Symptom and reproduction: In an authenticated Gin loopback fixture, `GET /rides/history?role=joined&status=completed` returned `404 page not found` before the change. With the new route, the same curl request returned HTTP 200 with completed joined ride 6 and an empty `next_cursor`.
+- Root cause and side at fault: The backend had no history route. The legacy joined list selects active memberships, and the ride completion transaction marks memberships completed.
+- Fix and regression: Added caller-scoped history for both roles, terminal-status filtering, UTC departure timestamps, and newest-first pagination by departure time and ride ID. Past active or scheduled rides are reported as expired without writing to the database. `TestRideHistory` failed before route registration and passed afterwards. It covers both roles, status filters, pagination across equal timestamps, invalid filters, and authorization.
+- Files touched: `cmd/server/main.go`, `internal/handlers/ride_history.go`, `internal/handlers/ride_history_test.go`, `internal/models/ride_history.go`, `internal/services/ride_history.go`, `openapi.yaml`, `docs/tasks.md`.
+- Verification: Build, vet, and the race-enabled suite passed with five existing skips. The OpenAPI YAML parsed successfully.
+- Next session should know: History can show retained cancellations. The existing delete endpoint permanently removes ride and membership rows, so previously deleted rides are unavailable. For pending T01b–T01d, the operator confirmed the droplet uses `docker-compose.prod.yml` and `docker-compose.traefik.yml`, Traefik is the sole proxy, and they restart it after backend/server changes. Those subtasks remain in the task table.
+- Open questions: No T03 blockers. The deployed Docker network address for Traefik still needs verification for T01b.
 
 ### 2026-12-05 — T02 — done
 - Symptom and reproduction: In an authenticated Gin loopback fixture with SQLite, the curl request above returned HTTP 200 and only unrelated nearby ride 1. The caller's full joined ride 2 and created ride 3 were both outside the radius.
