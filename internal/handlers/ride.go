@@ -1,8 +1,13 @@
 package handlers
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"math"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"mride-backend/internal/models"
 	"mride-backend/internal/utils"
@@ -161,45 +166,69 @@ func (h *RideHandler) SearchRides(c *gin.Context) {
 }
 
 func (h *RideHandler) GetNearbyRides(c *gin.Context) {
-	fromLat, _ := strconv.ParseFloat(c.Query("from_lat"), 64)
-	fromLng, _ := strconv.ParseFloat(c.Query("from_lng"), 64)
-	toLat, _ := strconv.ParseFloat(c.Query("to_lat"), 64)
-	toLng, _ := strconv.ParseFloat(c.Query("to_lng"), 64)
-	radius, _ := strconv.ParseFloat(c.Query("radius"), 64)
-
-	if radius <= 0 {
-		radius = 10
+	req := models.NearbyRidesReq{RadiusKM: 10}
+	for _, field := range []struct {
+		name  string
+		value *float64
+		max   float64
+	}{
+		{"from_lat", &req.FromLatitude, 90},
+		{"from_lng", &req.FromLongitude, 180},
+		{"to_lat", &req.ToLatitude, 90},
+		{"to_lng", &req.ToLongitude, 180},
+		{"radius", &req.RadiusKM, math.MaxFloat64},
+		{"max_route_deviation_km", &req.MaxRouteDeviationKM, math.MaxFloat64},
+	} {
+		if raw, ok := c.GetQuery(field.name); ok {
+			value, err := strconv.ParseFloat(raw, 64)
+			if err != nil || math.IsNaN(value) || math.Abs(value) > field.max {
+				utils.ErrJSON(c, http.StatusBadRequest, "Invalid "+field.name)
+				return
+			}
+			*field.value = value
+		}
+	}
+	if req.RadiusKM <= 0 {
+		req.RadiusKM = 10
+	}
+	if raw, ok := c.GetQuery("window_hours"); ok {
+		hours, err := strconv.Atoi(raw)
+		if err != nil || hours < 1 || hours > 168 {
+			utils.ErrJSON(c, http.StatusBadRequest, "window_hours must be an integer from 1 to 168")
+			return
+		}
+		req.WindowHours = hours
 	}
 
-	userID := uint(0)
-	if userIDVal, exists := c.Get("user_id"); exists {
-		userID = uint(userIDVal.(int))
-	}
-
-	if fromLat < -90 || fromLat > 90 || fromLng < -180 || fromLng > 180 ||
-		toLat < -90 || toLat > 90 || toLng < -180 || toLng > 180 {
-		utils.ErrJSON(c, http.StatusBadRequest, "Invalid coordinates")
-		return
-	}
-
-	maxDeviation, _ := strconv.ParseFloat(c.Query("max_route_deviation_km"), 64)
-
-	req := models.NearbyRidesReq{
-		FromLatitude:        fromLat,
-		FromLongitude:       fromLng,
-		ToLatitude:          toLat,
-		ToLongitude:         toLng,
-		RadiusKM:            radius,
-		MaxRouteDeviationKM: maxDeviation,
-	}
-
-	rides, err := h.rideSvc.GetNearbyRides(userID, req)
+	rides, err := h.rideSvc.GetNearbyRides(uint(c.GetInt("user_id")), req)
 	if err != nil {
-		utils.ErrJSON(c, http.StatusInternalServerError, "Failed to fetch nearby rides: "+err.Error())
+		utils.ErrJSON(c, http.StatusInternalServerError, "Failed to fetch nearby rides")
+		return
+	}
+	if rides == nil {
+		rides = []models.RideResp{}
+	}
+	body, err := json.Marshal(utils.SuccResp{Message: "Nearby rides retrieved successfully", Data: rides})
+	if err != nil {
+		utils.ErrJSON(c, http.StatusInternalServerError, "Failed to encode nearby rides")
 		return
 	}
 
-	utils.SuccJSON(c, "Nearby rides retrieved successfully", rides)
+	digest := sha256.Sum256(body)
+	etag := "\"" + hex.EncodeToString(digest[:]) + "\""
+	c.Header("ETag", etag)
+	c.Header("Cache-Control", "private, no-cache")
+	c.Writer.Header().Add("Vary", "Authorization")
+	for _, header := range c.Request.Header.Values("If-None-Match") {
+		for _, value := range strings.Split(header, ",") {
+			tag := strings.TrimSpace(value)
+			if tag == "*" || strings.TrimPrefix(tag, "W/") == etag {
+				c.Status(http.StatusNotModified)
+				return
+			}
+		}
+	}
+	c.Data(http.StatusOK, "application/json; charset=utf-8", body)
 }
 
 func (h *RideHandler) JoinRide(c *gin.Context) {

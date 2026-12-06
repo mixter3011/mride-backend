@@ -73,8 +73,9 @@ paths:
       summary: List the caller's upcoming rides and nearby matches
       description: >
         Upcoming rides the caller drives or has actively joined appear first,
-        in departure order, regardless of radius, route deviation, or seat availability.
-        Other matching rides follow in match-score order.
+        in departure order, regardless of radius, window, route deviation, or seat availability.
+        Other upcoming matches follow in ascending match-score order. At most 30 rides
+        are returned. No matches returns an empty data array.
       security:
         - bearerAuth: []
       parameters:
@@ -97,9 +98,20 @@ paths:
         - name: max_route_deviation_km
           in: query
           schema: {type: number, default: 3}
+        - name: window_hours
+          in: query
+          description: Hours ahead to search for other drivers' rides.
+          schema: {type: integer, default: 24, minimum: 1, maximum: 168}
+        - name: If-None-Match
+          in: header
+          description: ETag previously received for this request and caller.
+          schema: {type: string}
       responses:
         '200':
           description: Nearby rides retrieved successfully.
+          headers:
+            ETag:
+              schema: {type: string}
           content:
             application/json:
               schema:
@@ -109,10 +121,10 @@ paths:
                   message: {type: string}
                   data:
                     type: array
-                    nullable: true
+                    maxItems: 30
                     items:
                       type: object
-                      required: [ride, driver, available_seats, has_passengers]
+                      required: [ride, driver, available_seats, has_passengers, is_live]
                       properties:
                         ride: {type: object}
                         driver: {type: object}
@@ -121,6 +133,17 @@ paths:
                         match_score: {type: number}
                         pickup_distance_km: {type: number}
                         dropoff_distance_km: {type: number}
+                        heading_deg:
+                          type: number
+                          description: Initial ride bearing from pickup to drop-off in degrees clockwise from north.
+                          minimum: 0
+                          maximum: 360
+                          exclusiveMaximum: true
+                        distance_m:
+                          type: integer
+                          minimum: 0
+                          description: Great-circle distance from the requested pickup to the ride pickup, rounded to the nearest metre.
+                        is_live: {type: boolean, enum: [false]}
                         my_role:
                           type: string
                           enum: [driver, passenger]
@@ -129,8 +152,13 @@ paths:
                           type: string
                           example: active
                           description: The ride status for its driver or the membership status for its passenger.
+        '304':
+          description: The caller's nearby response is unchanged.
+          headers:
+            ETag:
+              schema: {type: string}
         '400':
-          description: Coordinates are outside the accepted ranges.
+          description: A numeric parameter is invalid or outside its accepted range.
         '401':
           description: Missing or invalid bearer token.
         '500':

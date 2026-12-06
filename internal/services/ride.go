@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -235,19 +236,35 @@ func (r *RideSvc) GetNearbyRides(userID uint, req models.NearbyRidesReq) ([]mode
 	if req.MaxRouteDeviationKM <= 0 {
 		req.MaxRouteDeviationKM = 3.0
 	}
+	if req.WindowHours == 0 {
+		req.WindowHours = 24
+	}
 
 	now := time.Now()
+	fromBox, fromArgs := nearbyBox("from", req.FromLatitude, req.FromLongitude, req.RadiusKM)
+	toBox, toArgs := nearbyBox("to", req.ToLatitude, req.ToLongitude, req.RadiusKM)
+	match := "(departure_time <= ? AND " + fromBox + " AND " + toBox + ")"
+	args := append([]any{now.Add(time.Duration(req.WindowHours) * time.Hour)}, fromArgs...)
+	args = append(args, toArgs...)
+	if userID != 0 {
+		membership := r.db.Model(&models.RidePassenger{}).Select("1").
+			Where("ride_passengers.ride_id = rides.id AND passenger_id = ? AND status = ?", userID, "active")
+		match = "(user_id = ? OR EXISTS (?) OR " + match + ")"
+		args = append([]any{userID, membership}, args...)
+	}
 
 	var rides []models.Ride
 	err := r.db.Preload("User").
-		Where("departure_time >= ? AND status = ?", now, "active").
-		Order("created_at DESC").
+		Where("departure_time >= ? AND status IN ?", now, []string{"active", "scheduled"}).
+		Where(match, args...).
+		Order("created_at DESC, id DESC").
 		Find(&rides).Error
 	if err != nil {
 		return nil, err
 	}
 
-	var rideResponses []models.RideResp
+	rideResponses := make([]models.RideResp, 0)
+	isLive := false
 	for _, ride := range rides {
 		var passengers struct {
 			JoinedCount int
@@ -284,6 +301,15 @@ func (r *RideSvc) GetNearbyRides(userID uint, req models.NearbyRidesReq) ([]mode
 		response.MatchScore = ms.Score
 		response.PickupDistanceKm = ms.PickupDistance
 		response.DropoffDistanceKm = ms.DropoffDistance
+		if math.IsNaN(ms.Score) {
+			// Legacy owned rides can be shown even if their stored coordinates are invalid.
+			response.MatchScore, response.PickupDistanceKm, response.DropoffDistanceKm = 0, 0, 0
+		} else {
+			heading := rideHeading(ride.FromLatitude, ride.FromLongitude, ride.ToLatitude, ride.ToLongitude)
+			distance := int(math.Round(ms.PickupDistance * 1000))
+			response.HeadingDeg, response.DistanceM = &heading, &distance
+		}
+		response.IsLive = &isLive
 		rideResponses = append(rideResponses, response)
 	}
 
@@ -298,6 +324,9 @@ func (r *RideSvc) GetNearbyRides(userID uint, req models.NearbyRidesReq) ([]mode
 		return first.MatchScore < second.MatchScore
 	})
 
+	if len(rideResponses) > 30 {
+		rideResponses = rideResponses[:30]
+	}
 	return rideResponses, nil
 }
 

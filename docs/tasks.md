@@ -37,7 +37,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T07c | Confirm uploads, process images, replace older avatars, and implement `DELETE /me/avatar` | [ ] | T07b | Verify the object and its real format, strip EXIF, emit 256×256 WebP at `avatars/{user}/{timestamp}.webp`, delete raw uploads, and clean up replaced or removed objects |
 | T07d | Return the CDN URL in remaining user payloads and add optional `AVATAR_REQUIRED` ride gate | [ ] | T07c | Chat lists, ride cards, passengers, and remaining user payloads include `avatar_url`. When enabled, missing photos return 403 `avatar_required` on join and create. The flag defaults to false |
 | T08 | ON HOLD: Google-based avatar sources (Workspace directory via service account, Google ID-token import, Gravatar). Waiting for the university to approve domain-wide delegation. Do not start. | [-] | T07 | — |
-| T09 | Nearby rides: `GET /rides/nearby` (PostGIS or bbox + haversine), radius/time window, ranking, `heading_deg`, `distance_m`, `is_live=false`, `my_role`, cap 30, ETag; empty list when none; never fabricate rides | [ ] | T02 | Tests for radius, window, exclusion of cancelled/expired, own rides included |
+| T09 | Nearby rides: `GET /rides/nearby` (PostGIS or bbox + haversine), radius/time window, ranking, `heading_deg`, `distance_m`, `is_live=false`, `my_role`, cap 30, ETag; empty list when none; never fabricate rides | [x] | T02 | Tests for radius, window, exclusion of cancelled/expired, own rides included |
 | T10 | Places: `/places/saved` CRUD, `/places/campus`, `/places/recent`; single source of truth for pickup/destination (address text + coordinates) in the ride model; settings return addresses, not bare coordinates | [ ] | T00 | Migration; tests; no duplicate pickup/destination fields remain |
 | T11 | Driver documents (schema + endpoints): `driver_profiles`, `driver_documents`, `vehicles`; private docs bucket upload-url (<=10 MB, jpeg/png/pdf), `submit`, `GET /driver/status`; document numbers encrypted at rest; audit log | [ ] | T07 | Tests; raw numbers never in logs or passenger responses |
 | T12 | Verification v1: OCR sidecar (open-source) -> extract name, number, expiry, plate -> rule checks (format, not expired, name fuzzy-match, RC plate = vehicle plate, duplicate document hash across accounts, blur/screenshot rejection) -> status `needs_review`; admin endpoints to list/approve/reject documents and to remove a user's avatar, behind a feature flag; `VerificationProvider` interface + mock for a paid API later; nightly expiry job with 14/7/1-day reminders | [ ] | T11 | Tests with sample fixtures; provider errors never auto-reject; status label rules from AGENTS.md respected |
@@ -66,6 +66,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T05b] The PostgreSQL lifecycle enum is internal. Existing ride responses keep the same fields and status values.
 - [T06a] Signup, sign-in, profile email edits, email OTP requests and verification, SMS OTP requests, and phone-change OTP requests enforce the institute email policy. Existing routes return HTTP 403 with the string `error` and `code=email_domain_not_allowed` for ineligible addresses. Flutter can display the existing error message.
 - [T07a] GET `/me` and GET `/auth/profile` add `data.avatar_url` as a CDN URL or `null`. Breaking? No. Flutter can display initials when the field is null.
+- [T09] GET `/rides/nearby` adds `window_hours`, `heading_deg`, `distance_m`, and `is_live=false`. The default window is 24 hours for other drivers' rides. The caller's upcoming rides stay first even outside that window. Results cap at 30, and empty results return `data: []`. Clients that send `If-None-Match` can reuse their stored result on HTTP 304.
 
 ## T01a probe examples
 
@@ -224,6 +225,17 @@ curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/auth/profile
 
 Set optional `AVATAR_CDN_BASE_URL` to the HTTPS CloudFront base for published avatar objects. An unset CDN base or an account without a published avatar returns `data.avatar_url: null`. Migration 000003 runs at API startup. Before rolling out against the droplet database, confirm a fresh backup using the T01d command.
 
+## T09 nearby search and revalidation
+
+```sh
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  "${API_BASE_URL}/rides/nearby?from_lat=28.4&from_lng=77.3&to_lat=28.5&to_lng=77.4&radius=5&window_hours=12"
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" -H "If-None-Match: ${NEARBY_ETAG}" \
+  "${API_BASE_URL}/rides/nearby?from_lat=28.4&from_lng=77.3&to_lat=28.5&to_lng=77.4&radius=5&window_hours=12"
+```
+
+Use the ETag including its quotes. The API revalidates the caller's private response and returns an empty 304 body if it is unchanged.
+
 ## Open questions / blockers
 <!-- Agent records blockers here with the exact question. -->
 
@@ -232,6 +244,12 @@ Set optional `AVATAR_CDN_BASE_URL` to the HTTPS CloudFront base for published av
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-06 — T09 — done
+- Done: Bounded ordinary candidates by departure window and pickup/drop-off boxes before exact Haversine and route-deviation checks. Kept caller-owned and actively joined upcoming rides first, and ranked other matches using the existing score. Added distance, route bearing, the non-live flag, a 30-result cap, and caller-private ETag revalidation.
+- Files touched: Nearby ride handler, service, model, matching helpers and tests, CORS headers and tests, API spec, and task notes.
+- Verification: Build, vet, and the race-enabled Go suite passed with five existing skips. Tests covered the exact radius, window, excluded states, caller rides, cap, empty response, conditional 304 and changed ETags, and the date-line boundary. OpenAPI YAML parsed successfully.
+- Next session should know: No migration or new environment variables. Ordinary results default to a 24-hour window and support 1–168 hours. Caller rides ignore that window and radius but count toward the cap. The endpoint returns actual stored rides and has no live tracking.
 
 ### 2026-12-06 — T07a — done
 - Done: Added numbered up/down migration 000003 for `avatar_key`, `avatar_source`, and `avatar_updated_at`. Existing users default to source `none`. Both authenticated profile endpoints expose the nullable CDN URL. The resolver accepts only published WebP keys under the profile owner's namespace.

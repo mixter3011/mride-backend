@@ -67,18 +67,22 @@ type NearbyRidesReq struct {
 	ToLongitude         float64 `json:"to_longitude" binding:"required"`
 	RadiusKM            float64 `json:"radius_km"`
 	MaxRouteDeviationKM float64 `json:"max_route_deviation_km"`
+	WindowHours         int     `json:"window_hours"`
 }
 type RideResp struct {
-	Ride              Ride    `json:"ride"`
-	User              User    `json:"driver"`
-	JoinedUsers       []User  `json:"joined_users,omitempty"`
-	AvailableSeats    int     `json:"available_seats"`
-	HasPassengers     bool    `json:"has_passengers"`
-	MatchScore        float64 `json:"match_score,omitempty"`
-	PickupDistanceKm  float64 `json:"pickup_distance_km,omitempty"`
-	DropoffDistanceKm float64 `json:"dropoff_distance_km,omitempty"`
-	MyRole            string  `json:"my_role,omitempty"`
-	MyStatus          string  `json:"my_status,omitempty"`
+	Ride              Ride     `json:"ride"`
+	User              User     `json:"driver"`
+	JoinedUsers       []User   `json:"joined_users,omitempty"`
+	AvailableSeats    int      `json:"available_seats"`
+	HasPassengers     bool     `json:"has_passengers"`
+	MatchScore        float64  `json:"match_score,omitempty"`
+	PickupDistanceKm  float64  `json:"pickup_distance_km,omitempty"`
+	DropoffDistanceKm float64  `json:"dropoff_distance_km,omitempty"`
+	MyRole            string   `json:"my_role,omitempty"`
+	MyStatus          string   `json:"my_status,omitempty"`
+	HeadingDeg        *float64 `json:"heading_deg,omitempty"`
+	DistanceM         *int     `json:"distance_m,omitempty"`
+	IsLive            *bool    `json:"is_live,omitempty"`
 }
 type JoinedRidesResp struct {
 	CreatedRides []RideResp `json:"created_rides"`

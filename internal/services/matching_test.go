@@ -19,6 +19,17 @@ func TestHaversineDistance_SamePoint(t *testing.T) {
 	assert.InDelta(t, 0.0, distance, 0.001, "Same point should return ~0 km, got %.6f", distance)
 }
 
+func TestNearbyBoxAndHeadingAtDateline(t *testing.T) {
+	clause, args := nearbyBox("from", 0, 179.995, 2)
+	assert.Contains(t, clause, "from_longitude >= ? OR from_longitude <= ?")
+	assert.Less(t, args[2].(float64), 179.99)
+	assert.Greater(t, args[3].(float64), -179.995)
+	assert.InDelta(t, 90, rideHeading(0, 179.995, 0, -179.995), 1e-6)
+	assert.InDelta(t, 0, pointToSegmentDistance(0, 180, 0, 179.99, 0, -179.99), 1e-6)
+	clause, _ = nearbyBox("to", 89.999, 179.995, 2)
+	assert.NotContains(t, clause, "longitude")
+}
+
 func TestHaversineDistance_Antipodal(t *testing.T) {
 	// North pole to south pole ≈ 20015 km (half earth circumference)
 	distance := haversineDistance(90, 0, -90, 0)

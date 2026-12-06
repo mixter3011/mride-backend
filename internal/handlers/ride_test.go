@@ -47,6 +47,11 @@ func TestNearbyRidesIncludesCallerRides(t *testing.T) {
 	ownedID := ride(rider.ID, now.Add(3*time.Hour), "active", false)
 	ride(rider.ID, now.Add(-time.Hour), "active", true)
 	ride(rider.ID, now.Add(time.Hour), "cancelled", true)
+	ride(driver.ID, now.Add(time.Hour), "expired", true)
+	ride(driver.ID, now.Add(3*time.Hour), "active", true)
+	corner := ride(driver.ID, now.Add(time.Hour), "active", true)
+	require.NoError(t, db.Model(&models.Ride{}).Where("id = ?", corner).
+		Updates(map[string]any{"from_latitude": 28.408, "from_longitude": 77.308}).Error)
 	inactiveID := ride(driver.ID, now.Add(time.Hour), "active", false)
 	require.NoError(t, db.Create(&models.RidePassenger{RideID: joinedID, PassengerID: rider.ID, Status: "active"}).Error)
 	require.NoError(t, db.Create(&models.RidePassenger{RideID: inactiveID, PassengerID: rider.ID, Status: "left"}).Error)
@@ -57,11 +62,16 @@ func TestNearbyRidesIncludesCallerRides(t *testing.T) {
 	router := gin.New()
 	handler := NewRideHandler(services.NewRideSvc(db, nil, nil))
 	router.GET("/rides/nearby", middleware.AuthMiddleware(jwt), handler.GetNearbyRides)
-	req := httptest.NewRequest(http.MethodGet,
-		"/rides/nearby?from_lat=28.4&from_lng=77.3&to_lat=28.5&to_lng=77.4&radius=1", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp := httptest.NewRecorder()
-	router.ServeHTTP(resp, req)
+	const query = "/rides/nearby?from_lat=28.4&from_lng=77.3&to_lat=28.5&to_lng=77.4&radius=1&window_hours=2"
+	fetch := func(path, bearer, etag string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		req.Header.Set("If-None-Match", etag)
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, req)
+		return resp
+	}
+	resp := fetch(query, token, "")
 
 	require.Equal(t, http.StatusOK, resp.Code)
 	var body struct {
@@ -69,9 +79,12 @@ func TestNearbyRidesIncludesCallerRides(t *testing.T) {
 			Ride struct {
 				ID uint `json:"id"`
 			} `json:"ride"`
-			AvailableSeats int    `json:"available_seats"`
-			MyRole         string `json:"my_role"`
-			MyStatus       string `json:"my_status"`
+			AvailableSeats int      `json:"available_seats"`
+			MyRole         string   `json:"my_role"`
+			MyStatus       string   `json:"my_status"`
+			HeadingDeg     *float64 `json:"heading_deg"`
+			DistanceM      *int     `json:"distance_m"`
+			IsLive         *bool    `json:"is_live"`
 		} `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &body))
@@ -87,6 +100,43 @@ func TestNearbyRidesIncludesCallerRides(t *testing.T) {
 	require.Equal(t, "active", body.Data[1].MyStatus)
 	require.Empty(t, body.Data[2].MyRole)
 	require.Empty(t, body.Data[2].MyStatus)
+	require.NotNil(t, body.Data[2].HeadingDeg)
+	require.InDelta(t, 41, *body.Data[2].HeadingDeg, 2)
+	require.NotNil(t, body.Data[2].DistanceM)
+	require.Zero(t, *body.Data[2].DistanceM)
+	require.NotNil(t, body.Data[2].IsLive)
+	require.False(t, *body.Data[2].IsLive)
+
+	etag := resp.Header().Get("ETag")
+	require.NotEmpty(t, etag)
+	require.Equal(t, "private, no-cache", resp.Header().Get("Cache-Control"))
+	require.Contains(t, resp.Header().Values("Vary"), "Authorization")
+	unchanged := fetch(query, token, `"other", W/`+etag)
+	require.Equal(t, http.StatusNotModified, unchanged.Code)
+	require.Equal(t, etag, unchanged.Header().Get("ETag"))
+	require.Empty(t, unchanged.Body.String())
+	require.NoError(t, db.Model(&models.Ride{}).Where("id = ?", nearbyID).Update("status", "expired").Error)
+	changed := fetch(query, token, etag)
+	require.Equal(t, http.StatusOK, changed.Code)
+	require.NotEqual(t, etag, changed.Header().Get("ETag"))
+
+	for i := 0; i < 32; i++ {
+		ride(driver.ID, now.Add(time.Hour), "active", true)
+	}
+	limited := fetch(query, token, "")
+	require.Equal(t, http.StatusOK, limited.Code)
+	require.NoError(t, json.Unmarshal(limited.Body.Bytes(), &body))
+	require.Len(t, body.Data, 30)
+	require.Equal(t, joinedID, body.Data[0].Ride.ID)
+	require.Equal(t, ownedID, body.Data[1].Ride.ID)
+
+	stranger := models.User{Email: "stranger@example.test"}
+	require.NoError(t, db.Create(&stranger).Error)
+	strangerToken, err := jwt.GenToken(int(stranger.ID), stranger.Email)
+	require.NoError(t, err)
+	empty := fetch("/rides/nearby?radius=1", strangerToken, etag)
+	require.Equal(t, http.StatusOK, empty.Code)
+	require.JSONEq(t, `{"message":"Nearby rides retrieved successfully","data":[]}`, empty.Body.String())
 }
 
 type ErrorResponse struct {
@@ -457,6 +507,10 @@ func TestRideHandler_GetNearbyRides(t *testing.T) {
 		}{
 			{"InvalidFromLat", "from_lat=100&from_lng=-74&to_lat=41&to_lng=-75"},
 			{"InvalidToLng", "from_lat=40&from_lng=-74&to_lat=41&to_lng=200"},
+			{"NaN", "from_lat=NaN"},
+			{"InfiniteRadius", "radius=Inf"},
+			{"MalformedCoordinate", "from_lng=bad"},
+			{"InvalidWindow", "window_hours=169"},
 		}
 
 		for _, tc := range testCases {
