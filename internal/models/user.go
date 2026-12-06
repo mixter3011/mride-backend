@@ -45,14 +45,14 @@ type PendingPhoneUpdate struct {
 }
 type SignUpReq struct {
 	FullName        string `json:"full_name" binding:"required,min=2,max=100"`
-	Email           string `json:"email" binding:"required,email"`
+	Email           string `json:"email" binding:"required"`
 	Password        string `json:"password" binding:"required,min=8"`
 	ConfirmPassword string `json:"confirm_password" binding:"required"`
 	Phone           string `json:"phone" binding:"required"`
 	RotateRefresh   bool   `json:"-"`
 }
 type SignInReq struct {
-	Email         string `json:"email" binding:"required,email"`
+	Email         string `json:"email" binding:"required"`
 	Password      string `json:"password" binding:"required"`
 	Phone         string `json:"phone" binding:"required"`
 	RotateRefresh bool   `json:"-"`

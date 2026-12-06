@@ -13,14 +13,16 @@ import (
 )
 
 type AuthHandler struct {
-	authSvc *services.AuthSvc
-	otpSvc  services.OTPService
+	authSvc     *services.AuthSvc
+	otpSvc      services.OTPService
+	emailPolicy utils.EmailPolicy
 }
 
-func NewAuthHandler(authSvc *services.AuthSvc, otpSvc services.OTPService) *AuthHandler {
+func NewAuthHandler(authSvc *services.AuthSvc, otpSvc services.OTPService, emailPolicy utils.EmailPolicy) *AuthHandler {
 	return &AuthHandler{
-		authSvc: authSvc,
-		otpSvc:  otpSvc,
+		authSvc:     authSvc,
+		otpSvc:      otpSvc,
+		emailPolicy: emailPolicy,
 	}
 }
 
@@ -31,8 +33,7 @@ func (h *AuthHandler) SignUp(c *gin.Context) {
 		return
 	}
 
-	if !utils.ValidEmail(req.Email) {
-		utils.ErrJSON(c, http.StatusBadRequest, "Invalid email format")
+	if !allowEmail(c, h.emailPolicy, req.Email) {
 		return
 	}
 
@@ -58,8 +59,7 @@ func (h *AuthHandler) SignIn(c *gin.Context) {
 		return
 	}
 
-	if !utils.ValidEmail(req.Email) {
-		utils.ErrJSON(c, http.StatusBadRequest, "Invalid email format")
+	if !allowEmail(c, h.emailPolicy, req.Email) {
 		return
 	}
 
@@ -106,8 +106,7 @@ func (h *AuthHandler) UpdateProfile(c *gin.Context) {
 		return
 	}
 
-	if req.Email != "" && !utils.ValidEmail(req.Email) {
-		utils.ErrJSON(c, http.StatusBadRequest, "Invalid email format")
+	if req.Email != "" && !allowEmail(c, h.emailPolicy, req.Email) {
 		return
 	}
 
@@ -167,6 +166,9 @@ func (h *AuthHandler) RequestPhoneUpdate(c *gin.Context) {
 
 	if !utils.ValidPhone(req.Phone) {
 		utils.ErrJSON(c, http.StatusBadRequest, "Invalid phone format")
+		return
+	}
+	if !allowOTPAccount(c, h.authSvc, h.emailPolicy, userID.(int)) {
 		return
 	}
 

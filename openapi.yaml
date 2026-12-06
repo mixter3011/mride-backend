@@ -228,6 +228,8 @@ paths:
           description: Account created with data.token, data.refresh_token, and data.user.
         '400':
           description: Invalid signup details.
+        '403':
+          $ref: '#/components/responses/EmailDomainNotAllowed'
   /auth/signin:
     post:
       summary: Sign in and create an independent session
@@ -238,6 +240,73 @@ paths:
           description: Signed in with data.token, data.refresh_token, and data.user.
         '401':
           description: Invalid credentials.
+        '403':
+          $ref: '#/components/responses/EmailDomainNotAllowed'
+  /auth/send-email-otp:
+    post:
+      summary: Send an OTP to an eligible email address
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Email OTP sent.
+        '400':
+          description: The email address is invalid.
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '403':
+          $ref: '#/components/responses/EmailDomainNotAllowed'
+  /auth/verify-email-otp:
+    post:
+      summary: Verify the OTP for an eligible email address
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Email OTP verified.
+        '400':
+          description: The email address or code is invalid.
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '403':
+          $ref: '#/components/responses/EmailDomainNotAllowed'
+  /auth/send-otp:
+    post:
+      summary: Send a phone OTP for an eligible account
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Phone OTP sent.
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '403':
+          $ref: '#/components/responses/EmailDomainNotAllowed'
+  /update/profile:
+    put:
+      summary: Update the signed-in user's profile
+      description: A replacement email address must meet the institute email policy.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Profile updated.
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '403':
+          $ref: '#/components/responses/EmailDomainNotAllowed'
+  /update/phone/request-update:
+    post:
+      summary: Send a phone-change OTP for an eligible account
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Phone-change OTP sent.
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '403':
+          $ref: '#/components/responses/EmailDomainNotAllowed'
   /auth/refresh:
     post:
       summary: Exchange the current refresh token for an access token
@@ -321,6 +390,16 @@ components:
       description: Send 1 when the client can persist a new refresh token. Rotation remains enabled for that session.
       schema: {type: string, enum: ['1']}
   responses:
+    EmailDomainNotAllowed:
+      description: The request or account email does not meet the institute email policy.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, code]
+            properties:
+              error: {type: string, example: Email domain is not allowed}
+              code: {type: string, enum: [email_domain_not_allowed]}
     AuthFailure:
       description: The credential is expired, missing, invalid, or revoked.
       content:

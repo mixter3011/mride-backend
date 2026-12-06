@@ -26,7 +26,11 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T05 | Ride lifecycle (T05a–T05b) | [x] | T00 | Migration up/down and worker tests with a fake clock |
 | T05a | Run a recurring worker that expires unstarted rides and completes overdue started rides | [x] | T00 | Fake-clock tests cover boundaries, batch processing, and repeat runs. Completed rides appear in history |
 | T05b | Add reversible enum storage for scheduled, in_progress, completed, cancelled, and expired | [x] | T05a | Numbered additive up/down migration with indexed lifecycle reads and a compatibility path for existing rows and mobile status fields |
-| T06 | Email guardrail: exact-domain check from env, applied before sending any OTP and on signup/login/reset; unique normalised email; OTP audit (hashed, 10 min, 5 attempts, resend limits, single use); `last_verified_at` + `REVERIFY_DAYS`; staging-only exact-address `TEST_EMAIL_ALLOWLIST` (ignored when `ENV=production`) | [ ] | T04 | Tests: lookalike domains rejected (`x@mriu.edu.in.evil.com`, subdomains), allowlist ignored in production; script lists legacy non-conforming accounts without deleting them |
+| T06 | Institute email and OTP guardrails (T06a–T06d) | [~] | T04 | Exact domains, staging-only test addresses, normalized uniqueness, hardened OTPs, and re-verification |
+| T06a | Configure exact email-domain checks and staging-only exact-address allowlisting on existing auth and OTP routes | [x] | T04 | Tests reject lookalike domains and subdomains, ignore the allowlist in production, and verify that rejected OTP requests never reach the sender |
+| T06b | Enforce unique normalized emails with an additive migration and report legacy non-conforming accounts | [ ] | T06a | Case variants cannot register as duplicates. The read-only report lists invalid domains and normalization conflicts without deleting accounts |
+| T06c | Add hashed OTP audit records, 10-minute expiry, five attempts, resend limits, and single-use verification | [ ] | T06a | Fake-clock tests cover expiry, attempts, resend limits, account binding, and replay |
+| T06d | Persist `last_verified_at`, enforce `REVERIFY_DAYS`, and apply the policy to password recovery | [ ] | T06b, T06c | Tests cover re-verification and eligible recovery addresses. Define the password recovery contract because the backend has no reset route |
 | T07 | Avatars (upload only): columns `avatar_key`, `avatar_source` (`upload`/`none`), `avatar_updated_at`; presigned upload (<=2 MB, jpeg/png/webp) that requires an authenticated session — the sign-up flow is signup -> OTP verify -> session issued -> optional photo step, so no unauthenticated uploads; confirm step (verify object exists, sniff real type, strip EXIF, resize 256x256 WebP, versioned key `avatars/{user}/{timestamp}.webp`, delete raw upload); `DELETE /me/avatar`; computed `avatar_url` (CloudFront URL) in `/me` and every user payload (chat list, ride cards, passengers); null means initials; upload rate limit (e.g. 5/hour/user); optional env flag `AVATAR_REQUIRED` (default false) that makes join/create ride return 403 `avatar_required` when no photo | [ ] | T04 | Tests with a mocked S3 client: oversized and wrong-type rejected, unauthenticated upload rejected, EXIF stripped, old object cleaned up on replace, `/me` returns `avatar_url`; client contract entries added |
 | T08 | ON HOLD: Google-based avatar sources (Workspace directory via service account, Google ID-token import, Gravatar). Waiting for the university to approve domain-wide delegation. Do not start. | [-] | T07 | — |
 | T09 | Nearby rides: `GET /rides/nearby` (PostGIS or bbox + haversine), radius/time window, ranking, `heading_deg`, `distance_m`, `is_live=false`, `my_role`, cap 30, ETag; empty list when none; never fabricate rides | [ ] | T02 | Tests for radius, window, exclusion of cancelled/expired, own rides included |
@@ -56,6 +60,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T04d] GET `/ws` closes an upgraded connection at access-token expiry with code 4401. Flutter can refresh once and reconnect with the new access token. A revoked family cannot open another socket.
 - [T05a] A ride may expire or complete during a background sweep. GET `/rides/active` stops listing completed rides, and GET `/rides/history` includes them. Existing clients continue to receive the same status values and response fields.
 - [T05b] The PostgreSQL lifecycle enum is internal. Existing ride responses keep the same fields and status values.
+- [T06a] Signup, sign-in, profile email edits, email OTP requests and verification, SMS OTP requests, and phone-change OTP requests enforce the institute email policy. Existing routes return HTTP 403 with the string `error` and `code=email_domain_not_allowed` for ineligible addresses. Flutter can display the existing error message.
 
 ## T01a probe examples
 
@@ -184,6 +189,27 @@ Before deploying, take and verify a fresh PostgreSQL backup using the T01d comma
 
 Keep the migration schema in place when rolling the binary back. An older binary cannot refresh sessions issued by the hashed-family implementation, so affected clients would need to sign in again after that rollback.
 
+## T06a email policy examples
+
+Set `ALLOWED_EMAIL_DOMAINS=mriu.edu.in` before starting the release. Separate multiple exact domains with commas. `TEST_EMAIL_ALLOWLIST` accepts comma-separated full addresses and is enabled only when `ENV=staging`. Deploy production with `ENV=production`.
+
+```sh
+curl -i -H 'Content-Type: application/json' --data-binary @signup.json "${API_BASE_URL}/auth/signup"
+curl -i -H 'Content-Type: application/json' --data-binary @signin.json "${API_BASE_URL}/auth/signin"
+curl -i -X PUT -H 'Content-Type: application/json' -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  --data '{"email":"x@mriu.edu.in.evil.com"}' "${API_BASE_URL}/update/profile"
+curl -i -H 'Content-Type: application/json' -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  --data '{"email":"x@mriu.edu.in.evil.com"}' "${API_BASE_URL}/auth/send-email-otp"
+curl -i -H 'Content-Type: application/json' -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  --data '{"email":"x@sub.mriu.edu.in","code":"123456"}' "${API_BASE_URL}/auth/verify-email-otp"
+curl -i -H 'Content-Type: application/json' -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  --data '{"phone":"+12025550123"}' "${API_BASE_URL}/auth/send-otp"
+curl -i -H 'Content-Type: application/json' -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  --data '{"phone":"+12025550123"}' "${API_BASE_URL}/update/phone/request-update"
+```
+
+Use test fixtures for SMS checks. An authenticated account with a disallowed email domain receives 403 before a code is generated or a phone update is written.
+
 ## Open questions / blockers
 <!-- Agent records blockers here with the exact question. -->
 
@@ -192,6 +218,13 @@ Keep the migration schema in place when rolling the binary back. An older binary
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-06 — T06a — done
+- Reproduction: Before the fix, the Go route fixture returned 200 and reached the fake email sender for a lookalike domain. Curl against the same local endpoint after the fix returned 403 with `code=email_domain_not_allowed`.
+- Done: Applied exact-domain checks at account entry points and before OTP delivery. The existing email OTP flow still supports verification of an eligible replacement address. OTP eligibility reads the account's stored email instead of trusting an older JWT email claim. Removed debug logs that printed OTPs and part of the Resend credential.
+- Files touched: Server wiring, configuration and sample environment, email validation, auth and OTP handlers and tests, OTP sender logging, OpenAPI, and task notes.
+- Verification: Build, vet, and the race-enabled Go suite passed with five existing skips. Focused tests covered all guarded routes and staging-only allowlisting. OpenAPI YAML and internal references validated.
+- Next session should know: This slice has no database migration. T06b–T06d cover normalized uniqueness, the read-only audit, hashed OTPs and limits, and the persisted verification and recovery flows. Set `ALLOWED_EMAIL_DOMAINS` before deployment. There is currently an authenticated password-change route and no password-reset route.
 
 ### 2026-12-06 — T05b — done
 - Done: Added numbered migration 000002 with the PostgreSQL enum, indexed lifecycle reads, a synchronization trigger, and a down file. The backfill is restartable and preserves legacy status and timestamps. The PostgreSQL worker filters on the enum. Existing mobile JSON remains compatible.

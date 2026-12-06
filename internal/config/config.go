@@ -22,6 +22,9 @@ type Config struct {
 	FirebaseProjectID   string
 	TrustedProxyIPs     string
 	CORSAllowedOrigins  string
+	Environment         string
+	AllowedEmailDomains string
+	TestEmailAllowlist  string
 }
 
 func Load() *Config {
@@ -41,6 +44,9 @@ func Load() *Config {
 		FirebaseProjectID:   getEnv("FIREBASE_PROJECT_ID", "mride-51861"),
 		TrustedProxyIPs:     os.Getenv("TRUSTED_PROXY_IPS"),
 		CORSAllowedOrigins:  os.Getenv("CORS_ALLOWED_ORIGINS"),
+		Environment:         os.Getenv("ENV"),
+		AllowedEmailDomains: os.Getenv("ALLOWED_EMAIL_DOMAINS"),
+		TestEmailAllowlist:  os.Getenv("TEST_EMAIL_ALLOWLIST"),
 	}
 }
 

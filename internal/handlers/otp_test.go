@@ -5,19 +5,88 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"mride-backend/internal/handlers"
+	"mride-backend/internal/middleware"
 	"mride-backend/internal/models"
 	"mride-backend/internal/services"
+	"mride-backend/internal/utils"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
+
+func testEmailPolicy(t *testing.T) utils.EmailPolicy {
+	t.Helper()
+	policy, err := utils.NewEmailPolicy("example.com,example.test", "production", "member@example.com.evil.test")
+	require.NoError(t, err)
+	return policy
+}
+
+func TestEmailGuardOnAuthRoutes(t *testing.T) {
+	auth := setupAuthSvcForOTP(t)
+	db := auth.GetDB()
+	member := models.User{Email: "member@example.com"}
+	legacy := models.User{Email: "legacy@outside.test"}
+	require.NoError(t, db.Create(&member).Error)
+	require.NoError(t, db.Create(&legacy).Error)
+	jwt := services.NewJWTSvc("secret", db)
+	memberToken, err := jwt.GenToken(int(member.ID), member.Email)
+	require.NoError(t, err)
+	legacyToken, err := jwt.GenToken(int(legacy.ID), "legacy@example.com")
+	require.NoError(t, err)
+
+	fake := new(MockOTPService)
+	policy := testEmailPolicy(t)
+	account := handlers.NewAuthHandler(auth, fake, policy)
+	otp := handlers.NewOTPHandler(fake, auth, policy)
+	router := gin.New()
+	router.POST("/auth/signup", account.SignUp)
+	router.POST("/auth/signin", account.SignIn)
+	protected := router.Group("/", middleware.AuthMiddleware(jwt))
+	protected.POST("/auth/send-email-otp", otp.SendEmailOTP)
+	protected.POST("/auth/verify-email-otp", otp.VerifyEmailOTP)
+	protected.POST("/auth/send-otp", otp.SendOTP)
+	protected.PUT("/update/profile", account.UpdateProfile)
+	protected.POST("/update/phone/request-update", account.RequestPhoneUpdate)
+
+	for _, tt := range []struct{ name, method, path, token, body string }{
+		{"signup", "POST", "/auth/signup", "", `{"email":"member@example.com.evil.test","full_name":"Fixture Member","password":"fixture-password","confirm_password":"fixture-password","phone":"+1234567890"}`},
+		{"signin", "POST", "/auth/signin", "", `{"email":"member@sub.example.com","password":"fixture-password","phone":"+1234567890"}`},
+		{"profile update", "PUT", "/update/profile", memberToken, `{"email":"member@outside.test"}`},
+		{"email recipient", "POST", "/auth/send-email-otp", memberToken, `{"email":"member@example.com.evil.test"}`},
+		{"email verification", "POST", "/auth/verify-email-otp", memberToken, `{"email":"member@sub.example.com","code":"123456"}`},
+		{"email sender eligibility", "POST", "/auth/send-email-otp", legacyToken, `{"email":"member@example.com"}`},
+		{"SMS sender eligibility", "POST", "/auth/send-otp", legacyToken, `{"phone":"+1234567890"}`},
+		{"phone update sender eligibility", "POST", "/update/phone/request-update", legacyToken, `{"phone":"+1234567890"}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			request := httptest.NewRequest(tt.method, tt.path, strings.NewReader(tt.body))
+			request.Header.Set("Content-Type", "application/json")
+			if tt.token != "" {
+				request.Header.Set("Authorization", "Bearer "+tt.token)
+			}
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			require.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
+			require.JSONEq(t, `{"error":"Email domain is not allowed","code":"email_domain_not_allowed"}`, response.Body.String())
+		})
+	}
+	var stored models.User
+	require.NoError(t, db.First(&stored, member.ID).Error)
+	require.Equal(t, member.Email, stored.Email)
+	var storedLegacy models.User
+	require.NoError(t, db.First(&storedLegacy, legacy.ID).Error)
+	require.Nil(t, storedLegacy.Phone)
+	require.Empty(t, fake.Calls)
+}
 
 type MockOTPService struct {
 	mock.Mock
@@ -76,6 +145,29 @@ func setupAuthSvcForOTP(t *testing.T) *services.AuthSvc {
 	return services.NewAuthSvc(db, jwtSvc)
 }
 
+func TestEmailOTPRejectsLookalikeDomain(t *testing.T) {
+	auth := setupAuthSvcForOTP(t)
+	account := models.User{Email: "member@example.com"}
+	assert.NoError(t, auth.GetDB().Create(&account).Error)
+	fake := new(MockOTPService)
+	fake.On("GenCode").Return("123456").Maybe()
+	fake.On("SaveEmailOTP", "member@example.com.evil.test", "123456").Return(nil).Maybe()
+	fake.On("SendEmailOTP", "member@example.com.evil.test", "123456").Return(nil).Maybe()
+	handler := handlers.NewOTPHandler(fake, auth, testEmailPolicy(t))
+	router := gin.New()
+	router.POST("/auth/send-email-otp", func(c *gin.Context) {
+		c.Set("user_id", int(account.ID))
+		handler.SendEmailOTP(c)
+	})
+	request := httptest.NewRequest(http.MethodPost, "/auth/send-email-otp",
+		bytes.NewBufferString(`{"email":"member@example.com.evil.test"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	assert.Equal(t, http.StatusForbidden, response.Code)
+	fake.AssertNotCalled(t, "GenCode")
+}
+
 func TestSendOTPHandler(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -95,7 +187,7 @@ func TestSendOTPHandler(t *testing.T) {
 	mockOTP.On("SaveOTP", "+1234567890", "123456").Return(nil)
 	mockOTP.On("SendOTP", "+1234567890", "123456").Return(nil)
 
-	handler := handlers.NewOTPHandler(mockOTP, authSvc)
+	handler := handlers.NewOTPHandler(mockOTP, authSvc, testEmailPolicy(t))
 
 	router := gin.Default()
 	router.POST("/send-otp", func(c *gin.Context) {
@@ -134,7 +226,7 @@ func TestVerifyOTPHandler(t *testing.T) {
 
 	mockOTP.On("VerifyOTP", "+1234567890", "123456").Return(nil)
 
-	handler := handlers.NewOTPHandler(mockOTP, authSvc)
+	handler := handlers.NewOTPHandler(mockOTP, authSvc, testEmailPolicy(t))
 
 	router := gin.Default()
 	router.POST("/verify-otp", func(c *gin.Context) {
@@ -182,7 +274,7 @@ func TestSendOTPHandlerPhoneAlreadyExists(t *testing.T) {
 	err = db.Create(&newUser).Error
 	assert.NoError(t, err)
 
-	handler := handlers.NewOTPHandler(mockOTP, authSvc)
+	handler := handlers.NewOTPHandler(mockOTP, authSvc, testEmailPolicy(t))
 
 	router := gin.Default()
 	router.POST("/send-otp", func(c *gin.Context) {
@@ -221,7 +313,7 @@ func TestSendOTPHandlerInvalidPhone(t *testing.T) {
 	err := db.Create(&user).Error
 	assert.NoError(t, err)
 
-	handler := handlers.NewOTPHandler(mockOTP, authSvc)
+	handler := handlers.NewOTPHandler(mockOTP, authSvc, testEmailPolicy(t))
 
 	router := gin.Default()
 	router.POST("/send-otp", func(c *gin.Context) {
@@ -264,7 +356,7 @@ func TestSendEmailOTPHandler(t *testing.T) {
 	mockOTP.On("SaveEmailOTP", "newemail@example.com", "123456").Return(nil)
 	mockOTP.On("SendEmailOTP", "newemail@example.com", "123456").Return(nil)
 
-	handler := handlers.NewOTPHandler(mockOTP, authSvc)
+	handler := handlers.NewOTPHandler(mockOTP, authSvc, testEmailPolicy(t))
 
 	router := gin.Default()
 	router.POST("/send-email-otp", func(c *gin.Context) {
@@ -301,7 +393,7 @@ func TestVerifyEmailOTPHandler(t *testing.T) {
 
 	mockOTP.On("VerifyEmailOTP", "verify@example.com", "123456").Return(nil)
 
-	handler := handlers.NewOTPHandler(mockOTP, authSvc)
+	handler := handlers.NewOTPHandler(mockOTP, authSvc, testEmailPolicy(t))
 
 	router := gin.Default()
 	router.POST("/verify-email-otp", func(c *gin.Context) {
@@ -339,7 +431,7 @@ func TestSendEmailOTPHandlerInvalidEmail(t *testing.T) {
 	err := db.Create(&user).Error
 	assert.NoError(t, err)
 
-	handler := handlers.NewOTPHandler(mockOTP, authSvc)
+	handler := handlers.NewOTPHandler(mockOTP, authSvc, testEmailPolicy(t))
 
 	router := gin.Default()
 	router.POST("/send-email-otp", func(c *gin.Context) {

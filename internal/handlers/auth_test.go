@@ -35,7 +35,7 @@ func TestSessionRotationAndRevocation(t *testing.T) {
 		require.NoError(t, db.Create(&models.User{Email: email, PasswordHash: string(password)}).Error)
 	}
 	jwt := services.NewJWTSvc("fixture-signing-key", db)
-	handler := handlers.NewAuthHandler(services.NewAuthSvc(db, jwt), nil)
+	handler := handlers.NewAuthHandler(services.NewAuthSvc(db, jwt), nil, testEmailPolicy(t))
 	router := gin.New()
 	router.POST("/auth/signin", handler.SignIn)
 	router.POST("/auth/refresh", handler.RefreshToken)
@@ -108,7 +108,7 @@ func TestMeAndAuthenticationCodes(t *testing.T) {
 	user := models.User{Email: "me@example.test", FullName: "Fixture Member"}
 	require.NoError(t, db.Create(&user).Error)
 	jwt := services.NewJWTSvc("fixture-signing-key", db)
-	handler := handlers.NewAuthHandler(services.NewAuthSvc(db, jwt), nil)
+	handler := handlers.NewAuthHandler(services.NewAuthSvc(db, jwt), nil, testEmailPolicy(t))
 	router := gin.New()
 	router.GET("/me", middleware.AuthMiddleware(jwt), handler.GetProfile)
 	router.GET("/auth/profile", middleware.AuthMiddleware(jwt), handler.GetProfile)
@@ -162,7 +162,7 @@ func TestRefreshCredentialCannotAccessProfile(t *testing.T) {
 	user := models.User{Email: "member@example.test"}
 	require.NoError(t, db.Create(&user).Error)
 	jwt := services.NewJWTSvc("fixture-signing-key", db)
-	handler := handlers.NewAuthHandler(services.NewAuthSvc(db, jwt), nil)
+	handler := handlers.NewAuthHandler(services.NewAuthSvc(db, jwt), nil, testEmailPolicy(t))
 	router := gin.New()
 	router.GET("/auth/profile", middleware.AuthMiddleware(jwt), handler.GetProfile)
 
@@ -194,7 +194,7 @@ func setupRouterAndHandler(t *testing.T) (*gin.Engine, *services.AuthSvc) {
 	jwtSvc := services.NewJWTSvc("test-secret", db)
 	authSvc := services.NewAuthSvc(db, jwtSvc)
 
-	authHandler := handlers.NewAuthHandler(authSvc, nil)
+	authHandler := handlers.NewAuthHandler(authSvc, nil, testEmailPolicy(t))
 
 	r := gin.Default()
 	r.POST("/auth/signup", authHandler.SignUp)
@@ -286,7 +286,7 @@ func TestProfileEndpoints(t *testing.T) {
 
 	jwtSvc := services.NewJWTSvc("secret", db)
 	authSvc := services.NewAuthSvc(db, jwtSvc)
-	authHandler := handlers.NewAuthHandler(authSvc, nil)
+	authHandler := handlers.NewAuthHandler(authSvc, nil, testEmailPolicy(t))
 
 	r := gin.Default()
 
@@ -333,7 +333,7 @@ func TestUpdatePasswordHandler(t *testing.T) {
 
 	jwtSvc := services.NewJWTSvc("secret", db)
 	authSvc := services.NewAuthSvc(db, jwtSvc)
-	authHandler := handlers.NewAuthHandler(authSvc, nil)
+	authHandler := handlers.NewAuthHandler(authSvc, nil, testEmailPolicy(t))
 
 	r := gin.Default()
 	r.PUT("/auth/password", func(c *gin.Context) {
@@ -364,7 +364,7 @@ func TestRefreshTokenHandler(t *testing.T) {
 
 	jwtSvc := services.NewJWTSvc("secret", db)
 	authSvc := services.NewAuthSvc(db, jwtSvc)
-	authHandler := handlers.NewAuthHandler(authSvc, nil)
+	authHandler := handlers.NewAuthHandler(authSvc, nil, testEmailPolicy(t))
 
 	user := models.User{
 		FullName:     "Refresher",
@@ -427,7 +427,7 @@ func TestPhoneUpdateFlow(t *testing.T) {
 	jwtSvc := services.NewJWTSvc("secret", db)
 	authSvc := services.NewAuthSvc(db, jwtSvc)
 	otpSvc := &MockOTPSvc{}
-	authHandler := handlers.NewAuthHandler(authSvc, otpSvc)
+	authHandler := handlers.NewAuthHandler(authSvc, otpSvc, testEmailPolicy(t))
 
 	r := gin.Default()
 
@@ -475,7 +475,7 @@ func TestUpdatePhoneAndVerifyPhone(t *testing.T) {
 
 	jwtSvc := services.NewJWTSvc("secret", db)
 	authSvc := services.NewAuthSvc(db, jwtSvc)
-	authHandler := handlers.NewAuthHandler(authSvc, nil)
+	authHandler := handlers.NewAuthHandler(authSvc, nil, testEmailPolicy(t))
 
 	r := gin.Default()
 	r.POST("/auth/update-phone", func(c *gin.Context) {
@@ -516,7 +516,7 @@ func TestUpdateLocation(t *testing.T) {
 
 	jwtSvc := services.NewJWTSvc("secret", db)
 	authSvc := services.NewAuthSvc(db, jwtSvc)
-	authHandler := handlers.NewAuthHandler(authSvc, nil)
+	authHandler := handlers.NewAuthHandler(authSvc, nil, testEmailPolicy(t))
 
 	r := gin.Default()
 	r.POST("/auth/update-location", func(c *gin.Context) {

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 
 	"mride-backend/internal/models"
@@ -8,17 +9,20 @@ import (
 	"mride-backend/internal/utils"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 type OTPHandler struct {
-	otpSvc  services.OTPService
-	authSvc *services.AuthSvc
+	otpSvc      services.OTPService
+	authSvc     *services.AuthSvc
+	emailPolicy utils.EmailPolicy
 }
 
-func NewOTPHandler(otpSvc services.OTPService, authSvc *services.AuthSvc) *OTPHandler {
+func NewOTPHandler(otpSvc services.OTPService, authSvc *services.AuthSvc, emailPolicy utils.EmailPolicy) *OTPHandler {
 	return &OTPHandler{
-		otpSvc:  otpSvc,
-		authSvc: authSvc,
+		otpSvc:      otpSvc,
+		authSvc:     authSvc,
+		emailPolicy: emailPolicy,
 	}
 }
 
@@ -37,6 +41,9 @@ func (h *OTPHandler) SendOTP(c *gin.Context) {
 	userID, exists := c.Get("user_id")
 	if !exists {
 		utils.ErrJSON(c, http.StatusUnauthorized, "User not authenticated")
+		return
+	}
+	if !allowOTPAccount(c, h.authSvc, h.emailPolicy, userID.(int)) {
 		return
 	}
 
@@ -76,14 +83,12 @@ func (h *OTPHandler) SendEmailOTP(c *gin.Context) {
 		return
 	}
 
-	if !utils.ValidEmail(req.Email) {
-		utils.ErrJSON(c, http.StatusBadRequest, "Invalid email format")
-		return
-	}
-
-	_, exists := c.Get("user_id")
+	userID, exists := c.Get("user_id")
 	if !exists {
 		utils.ErrJSON(c, http.StatusUnauthorized, "User not authenticated")
+		return
+	}
+	if !allowEmail(c, h.emailPolicy, req.Email) || !allowOTPAccount(c, h.authSvc, h.emailPolicy, userID.(int)) {
 		return
 	}
 
@@ -134,9 +139,12 @@ func (h *OTPHandler) VerifyEmailOTP(c *gin.Context) {
 		return
 	}
 
-	_, exists := c.Get("user_id")
+	userID, exists := c.Get("user_id")
 	if !exists {
 		utils.ErrJSON(c, http.StatusUnauthorized, "User not authenticated")
+		return
+	}
+	if !allowEmail(c, h.emailPolicy, req.Email) || !allowOTPAccount(c, h.authSvc, h.emailPolicy, userID.(int)) {
 		return
 	}
 
@@ -146,4 +154,29 @@ func (h *OTPHandler) VerifyEmailOTP(c *gin.Context) {
 	}
 
 	utils.SuccJSON(c, "Email OTP verified successfully", nil)
+}
+
+func allowOTPAccount(c *gin.Context, authSvc *services.AuthSvc, policy utils.EmailPolicy, userID int) bool {
+	user, err := authSvc.GetUserByID(userID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		utils.ErrJSON(c, http.StatusUnauthorized, "User not authenticated")
+		return false
+	}
+	if err != nil {
+		utils.ErrJSON(c, http.StatusInternalServerError, "Database error")
+		return false
+	}
+	return allowEmail(c, policy, user.Email)
+}
+
+func allowEmail(c *gin.Context, policy utils.EmailPolicy, email string) bool {
+	switch policy.Check(email) {
+	case nil:
+		return true
+	case utils.ErrInvalidEmail:
+		utils.ErrJSON(c, http.StatusBadRequest, "Invalid email format")
+	default:
+		c.JSON(http.StatusForbidden, gin.H{"error": "Email domain is not allowed", "code": "email_domain_not_allowed"})
+	}
+	return false
 }

@@ -16,6 +16,7 @@ import (
 	"mride-backend/internal/handlers"
 	"mride-backend/internal/middleware"
 	"mride-backend/internal/services"
+	"mride-backend/internal/utils"
 
 	"github.com/gin-gonic/gin"
 )
@@ -25,6 +26,10 @@ func main() {
 
 	cfg := config.Load()
 	if err := cfg.ValidateJWTSecret(); err != nil {
+		log.Fatal(err)
+	}
+	emailPolicy, err := utils.NewEmailPolicy(cfg.AllowedEmailDomains, cfg.Environment, cfg.TestEmailAllowlist)
+	if err != nil {
 		log.Fatal(err)
 	}
 	r := gin.New()
@@ -93,9 +98,9 @@ func main() {
 	subscriptionChatSvc := services.NewSubscriptionChatSvc(database, webSocketSvc, notificationSvc)
 	fmt.Println("Subscription chat service created")
 
-	authHandler := handlers.NewAuthHandler(authSvc, otpSvc)
+	authHandler := handlers.NewAuthHandler(authSvc, otpSvc, emailPolicy)
 	fmt.Println("Creating handlers...")
-	otpHandler := handlers.NewOTPHandler(otpSvc, authSvc)
+	otpHandler := handlers.NewOTPHandler(otpSvc, authSvc, emailPolicy)
 	fmt.Println("OTP handler created")
 	rideHandler := handlers.NewRideHandler(rideSvc)
 	subscriptionHandler := handlers.NewSubscriptionHandler(subscriptionSvc)
