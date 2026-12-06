@@ -161,6 +161,7 @@ func main() {
 	r.POST("/auth/refresh", authHandler.RefreshToken)
 
 	protected := r.Group("/", middleware.AuthMiddleware(jwtSvc))
+	handlers.RegisterSavedPlaces(protected, services.NewSavedPlacesSvc(database))
 	{
 		protected.POST("/auth/logout", authHandler.Logout)
 		protected.POST("/auth/logout-all", authHandler.LogoutAll)

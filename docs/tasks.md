@@ -38,7 +38,11 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T07d | Return the CDN URL in remaining user payloads and add optional `AVATAR_REQUIRED` ride gate | [ ] | T07c | Chat lists, ride cards, passengers, and remaining user payloads include `avatar_url`. When enabled, missing photos return 403 `avatar_required` on join and create. The flag defaults to false |
 | T08 | ON HOLD: Google-based avatar sources (Workspace directory via service account, Google ID-token import, Gravatar). Waiting for the university to approve domain-wide delegation. Do not start. | [-] | T07 | — |
 | T09 | Nearby rides: `GET /rides/nearby` (PostGIS or bbox + haversine), radius/time window, ranking, `heading_deg`, `distance_m`, `is_live=false`, `my_role`, cap 30, ETag; empty list when none; never fabricate rides | [x] | T02 | Tests for radius, window, exclusion of cancelled/expired, own rides included |
-| T10 | Places: `/places/saved` CRUD, `/places/campus`, `/places/recent`; single source of truth for pickup/destination (address text + coordinates) in the ride model; settings return addresses, not bare coordinates | [ ] | T00 | Migration; tests; no duplicate pickup/destination fields remain |
+| T10 | Places (T10a–T10d) | [~] | T00 | Saved, campus, and recent places; address-based settings and one canonical pickup and destination representation |
+| T10a | Add authenticated saved places CRUD | [x] | T00 | Numbered migration and route tests for CRUD, address and coordinate validation, and owner isolation |
+| T10b | Add `GET /places/campus` | [ ] | T10a | Return the configured campus address and coordinates |
+| T10c | Add `GET /places/recent` | [ ] | T10a | Return recent pickup and destination points from rides the caller is authorized to see |
+| T10d | Unify ride pickup and destination data and expose addresses in settings | [ ] | T10a | Address and coordinates come from a single representation, with legacy API fields preserved during migration |
 | T11 | Driver documents (schema + endpoints): `driver_profiles`, `driver_documents`, `vehicles`; private docs bucket upload-url (<=10 MB, jpeg/png/pdf), `submit`, `GET /driver/status`; document numbers encrypted at rest; audit log | [ ] | T07 | Tests; raw numbers never in logs or passenger responses |
 | T12 | Verification v1: OCR sidecar (open-source) -> extract name, number, expiry, plate -> rule checks (format, not expired, name fuzzy-match, RC plate = vehicle plate, duplicate document hash across accounts, blur/screenshot rejection) -> status `needs_review`; admin endpoints to list/approve/reject documents and to remove a user's avatar, behind a feature flag; `VerificationProvider` interface + mock for a paid API later; nightly expiry job with 14/7/1-day reminders | [ ] | T11 | Tests with sample fixtures; provider errors never auto-reject; status label rules from AGENTS.md respected |
 | T13 | Ride creation gate and passenger view: `POST /rides` returns 403 `driver_not_verified` unless driver is approved and plate matches approved RC; `GET /rides/{id}/driver-verification` returns only the safe summary | [ ] | T12 | IDOR + leakage tests (no images, numbers, DOB, addresses) |
@@ -67,6 +71,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T06a] Signup, sign-in, profile email edits, email OTP requests and verification, SMS OTP requests, and phone-change OTP requests enforce the institute email policy. Existing routes return HTTP 403 with the string `error` and `code=email_domain_not_allowed` for ineligible addresses. Flutter can display the existing error message.
 - [T07a] GET `/me` and GET `/auth/profile` add `data.avatar_url` as a CDN URL or `null`. Breaking? No. Flutter can display initials when the field is null.
 - [T09] GET `/rides/nearby` adds `window_hours`, `heading_deg`, `distance_m`, and `is_live=false`. The default window is 24 hours for other drivers' rides. The caller's upcoming rides stay first even outside that window. Results cap at 30, and empty results return `data: []`. Clients that send `If-None-Match` can reuse their stored result on HTTP 304.
+- [T10a] GET and POST `/places/saved`, and GET, PUT, and DELETE `/places/saved/{id}`, manage the signed-in user's saved places. Each write takes a label, address, latitude, and longitude. PUT replaces all four values. The Flutter client can use these routes for saved addresses. Breaking? No.
 
 ## T01a probe examples
 
@@ -236,6 +241,22 @@ curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" -H "If-None-Match: ${NEARBY_E
 
 Use the ETag including its quotes. The API revalidates the caller's private response and returns an empty 304 body if it is unchanged.
 
+## T10a saved place examples
+
+```sh
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/places/saved"
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+  --data '{"label":"Home","address":"1 Example Street","latitude":28.4,"longitude":77.3}' \
+  "${API_BASE_URL}/places/saved"
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/places/saved/${PLACE_ID}"
+curl -i -X PUT -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+  --data '{"label":"Office","address":"2 Example Street","latitude":28.5,"longitude":77.4}' \
+  "${API_BASE_URL}/places/saved/${PLACE_ID}"
+curl -i -X DELETE -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/places/saved/${PLACE_ID}"
+```
+
+POST returns 201 and a `Location` header. DELETE returns 204. A foreign or missing place returns 404. Migration 000004 runs on API startup. Confirm a fresh backup using the T01d command before rolling out against the droplet database.
+
 ## Open questions / blockers
 <!-- Agent records blockers here with the exact question. -->
 
@@ -244,6 +265,12 @@ Use the ETag including its quotes. The API revalidates the caller's private resp
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-06 — T10a — done
+- Done: Added numbered migration 000004 with an owner foreign key and index. Added five authenticated CRUD routes. Reads and mutations use the caller's ID from authentication. Requests require a nonblank address and label plus valid coordinates. Responses use UTC timestamps.
+- Files touched: Saved place model, service, handler and route tests, server route registration, auth error formatting, up/down migration, API spec, and task notes.
+- Verification: Build, vet, and the race-enabled suite passed with five existing skips. The authenticated route test covered all five routes and cross-account isolation. Disposable PostgreSQL 15 verified the up migration, generated IDs, coordinate constraints, and owner foreign key. The down file was reviewed and left unrun. OpenAPI YAML and internal references validated.
+- Next session should know: T10b–T10d cover campus configuration, recent places, and canonical ride and settings addresses. No new environment variables or ride schema changes were needed for T10a.
 
 ### 2026-12-06 — T09 — done
 - Done: Bounded ordinary candidates by departure window and pickup/drop-off boxes before exact Haversine and route-deviation checks. Kept caller-owned and actively joined upcoming rides first, and ranked other matches using the existing score. Added distance, route bearing, the non-live flag, a 30-result cap, and caller-private ETag revalidation.
