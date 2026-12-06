@@ -45,7 +45,7 @@ func TestEmailGuardOnAuthRoutes(t *testing.T) {
 
 	fake := new(MockOTPService)
 	policy := testEmailPolicy(t)
-	account := handlers.NewAuthHandler(auth, fake, policy)
+	account := handlers.NewAuthHandler(auth, fake, policy, services.AvatarURLs{})
 	otp := handlers.NewOTPHandler(fake, auth, policy)
 	router := gin.New()
 	router.POST("/auth/signup", account.SignUp)

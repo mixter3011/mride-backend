@@ -100,6 +100,14 @@ func (a *AuthSvc) GetUserByID(id int) (*models.User, error) {
 	return &user, nil
 }
 
+func (a *AuthSvc) GetUserProfile(id int) (*models.UserProfile, error) {
+	var profile models.UserProfile
+	if err := a.db.Model(&models.User{}).Select("*").Where("id = ?", id).Take(&profile).Error; err != nil {
+		return nil, err
+	}
+	return &profile, nil
+}
+
 func (a *AuthSvc) UpdateProfile(userID int, req models.UpdateProfileReq) error {
 	if req.Email != "" {
 		var count int64

@@ -27,6 +27,59 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestProfileAvatarURL(t *testing.T) {
+	db := testutils.SetupTestDB(t, &models.User{})
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	for _, statement := range []string{
+		"ALTER TABLE users ADD COLUMN avatar_key text",
+		"ALTER TABLE users ADD COLUMN avatar_source text NOT NULL DEFAULT 'none'",
+		"ALTER TABLE users ADD COLUMN avatar_updated_at datetime",
+	} {
+		require.NoError(t, db.Exec(statement).Error)
+	}
+	user := models.User{Email: "member@example.test", FullName: "Fixture Member"}
+	require.NoError(t, db.Create(&user).Error)
+	avatars, err := services.NewAvatarURLs("https://cdn.example.test/photos")
+	require.NoError(t, err)
+	jwt := services.NewJWTSvc("fixture-signing-key", db)
+	handler := handlers.NewAuthHandler(services.NewAuthSvc(db, jwt), nil, testEmailPolicy(t), avatars)
+	router := gin.New()
+	router.GET("/me", middleware.AuthMiddleware(jwt), handler.GetProfile)
+	router.GET("/auth/profile", middleware.AuthMiddleware(jwt), handler.GetProfile)
+	token, err := jwt.GenToken(int(user.ID), user.Email)
+	require.NoError(t, err)
+
+	fetch := func(path string) map[string]json.RawMessage {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		request.Header.Set("Authorization", "Bearer "+token)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		require.Equal(t, http.StatusOK, response.Code)
+		var payload struct{ Data map[string]json.RawMessage }
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &payload))
+		require.JSONEq(t, `"Fixture Member"`, string(payload.Data["full_name"]))
+		for _, field := range []string{"avatar_key", "avatar_source", "avatar_updated_at", "password_hash"} {
+			require.NotContains(t, payload.Data, field)
+		}
+		return payload.Data
+	}
+	for _, path := range []string{"/me", "/auth/profile"} {
+		require.Equal(t, "null", string(fetch(path)["avatar_url"]))
+	}
+
+	key := fmt.Sprintf("avatars/%d/1765022400000000000.webp", user.ID)
+	require.NoError(t, db.Table("users").Where("id = ?", user.ID).Updates(map[string]any{
+		"avatar_key": key, "avatar_source": "upload", "avatar_updated_at": time.Now().UTC(),
+	}).Error)
+	require.NoError(t, db.Save(&user).Error)
+	for _, path := range []string{"/me", "/auth/profile"} {
+		require.JSONEq(t, fmt.Sprintf("%q", "https://cdn.example.test/photos/"+key), string(fetch(path)["avatar_url"]))
+	}
+}
+
 func TestSessionRotationAndRevocation(t *testing.T) {
 	db := testutils.SetupTestDB(t, &models.User{}, &models.AuthRefreshFamily{}, &models.AuthRefreshToken{})
 	password, err := bcrypt.GenerateFromPassword([]byte("fixture-password"), bcrypt.MinCost)
@@ -35,7 +88,7 @@ func TestSessionRotationAndRevocation(t *testing.T) {
 		require.NoError(t, db.Create(&models.User{Email: email, PasswordHash: string(password)}).Error)
 	}
 	jwt := services.NewJWTSvc("fixture-signing-key", db)
-	handler := handlers.NewAuthHandler(services.NewAuthSvc(db, jwt), nil, testEmailPolicy(t))
+	handler := handlers.NewAuthHandler(services.NewAuthSvc(db, jwt), nil, testEmailPolicy(t), services.AvatarURLs{})
 	router := gin.New()
 	router.POST("/auth/signin", handler.SignIn)
 	router.POST("/auth/refresh", handler.RefreshToken)
@@ -108,7 +161,7 @@ func TestMeAndAuthenticationCodes(t *testing.T) {
 	user := models.User{Email: "me@example.test", FullName: "Fixture Member"}
 	require.NoError(t, db.Create(&user).Error)
 	jwt := services.NewJWTSvc("fixture-signing-key", db)
-	handler := handlers.NewAuthHandler(services.NewAuthSvc(db, jwt), nil, testEmailPolicy(t))
+	handler := handlers.NewAuthHandler(services.NewAuthSvc(db, jwt), nil, testEmailPolicy(t), services.AvatarURLs{})
 	router := gin.New()
 	router.GET("/me", middleware.AuthMiddleware(jwt), handler.GetProfile)
 	router.GET("/auth/profile", middleware.AuthMiddleware(jwt), handler.GetProfile)
@@ -162,7 +215,7 @@ func TestRefreshCredentialCannotAccessProfile(t *testing.T) {
 	user := models.User{Email: "member@example.test"}
 	require.NoError(t, db.Create(&user).Error)
 	jwt := services.NewJWTSvc("fixture-signing-key", db)
-	handler := handlers.NewAuthHandler(services.NewAuthSvc(db, jwt), nil, testEmailPolicy(t))
+	handler := handlers.NewAuthHandler(services.NewAuthSvc(db, jwt), nil, testEmailPolicy(t), services.AvatarURLs{})
 	router := gin.New()
 	router.GET("/auth/profile", middleware.AuthMiddleware(jwt), handler.GetProfile)
 
@@ -194,7 +247,7 @@ func setupRouterAndHandler(t *testing.T) (*gin.Engine, *services.AuthSvc) {
 	jwtSvc := services.NewJWTSvc("test-secret", db)
 	authSvc := services.NewAuthSvc(db, jwtSvc)
 
-	authHandler := handlers.NewAuthHandler(authSvc, nil, testEmailPolicy(t))
+	authHandler := handlers.NewAuthHandler(authSvc, nil, testEmailPolicy(t), services.AvatarURLs{})
 
 	r := gin.Default()
 	r.POST("/auth/signup", authHandler.SignUp)
@@ -286,7 +339,7 @@ func TestProfileEndpoints(t *testing.T) {
 
 	jwtSvc := services.NewJWTSvc("secret", db)
 	authSvc := services.NewAuthSvc(db, jwtSvc)
-	authHandler := handlers.NewAuthHandler(authSvc, nil, testEmailPolicy(t))
+	authHandler := handlers.NewAuthHandler(authSvc, nil, testEmailPolicy(t), services.AvatarURLs{})
 
 	r := gin.Default()
 
@@ -333,7 +386,7 @@ func TestUpdatePasswordHandler(t *testing.T) {
 
 	jwtSvc := services.NewJWTSvc("secret", db)
 	authSvc := services.NewAuthSvc(db, jwtSvc)
-	authHandler := handlers.NewAuthHandler(authSvc, nil, testEmailPolicy(t))
+	authHandler := handlers.NewAuthHandler(authSvc, nil, testEmailPolicy(t), services.AvatarURLs{})
 
 	r := gin.Default()
 	r.PUT("/auth/password", func(c *gin.Context) {
@@ -364,7 +417,7 @@ func TestRefreshTokenHandler(t *testing.T) {
 
 	jwtSvc := services.NewJWTSvc("secret", db)
 	authSvc := services.NewAuthSvc(db, jwtSvc)
-	authHandler := handlers.NewAuthHandler(authSvc, nil, testEmailPolicy(t))
+	authHandler := handlers.NewAuthHandler(authSvc, nil, testEmailPolicy(t), services.AvatarURLs{})
 
 	user := models.User{
 		FullName:     "Refresher",
@@ -427,7 +480,7 @@ func TestPhoneUpdateFlow(t *testing.T) {
 	jwtSvc := services.NewJWTSvc("secret", db)
 	authSvc := services.NewAuthSvc(db, jwtSvc)
 	otpSvc := &MockOTPSvc{}
-	authHandler := handlers.NewAuthHandler(authSvc, otpSvc, testEmailPolicy(t))
+	authHandler := handlers.NewAuthHandler(authSvc, otpSvc, testEmailPolicy(t), services.AvatarURLs{})
 
 	r := gin.Default()
 
@@ -475,7 +528,7 @@ func TestUpdatePhoneAndVerifyPhone(t *testing.T) {
 
 	jwtSvc := services.NewJWTSvc("secret", db)
 	authSvc := services.NewAuthSvc(db, jwtSvc)
-	authHandler := handlers.NewAuthHandler(authSvc, nil, testEmailPolicy(t))
+	authHandler := handlers.NewAuthHandler(authSvc, nil, testEmailPolicy(t), services.AvatarURLs{})
 
 	r := gin.Default()
 	r.POST("/auth/update-phone", func(c *gin.Context) {
@@ -516,7 +569,7 @@ func TestUpdateLocation(t *testing.T) {
 
 	jwtSvc := services.NewJWTSvc("secret", db)
 	authSvc := services.NewAuthSvc(db, jwtSvc)
-	authHandler := handlers.NewAuthHandler(authSvc, nil, testEmailPolicy(t))
+	authHandler := handlers.NewAuthHandler(authSvc, nil, testEmailPolicy(t), services.AvatarURLs{})
 
 	r := gin.Default()
 	r.POST("/auth/update-location", func(c *gin.Context) {

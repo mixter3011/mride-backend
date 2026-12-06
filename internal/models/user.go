@@ -18,6 +18,13 @@ type User struct {
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
 }
+
+type UserProfile struct {
+	User
+	AvatarKey       *string    `json:"-"`
+	AvatarSource    string     `json:"-"`
+	AvatarUpdatedAt *time.Time `json:"-"`
+}
 type UpdateProfileReq struct {
 	FullName string `json:"full_name"`
 	Email    string `json:"email"`

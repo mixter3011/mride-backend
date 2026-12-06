@@ -201,7 +201,7 @@ paths:
         - bearerAuth: []
       responses:
         '200':
-          description: The current user's profile in data.
+          $ref: '#/components/responses/UserProfile'
         '401':
           $ref: '#/components/responses/AuthFailure'
         '404':
@@ -213,7 +213,7 @@ paths:
         - bearerAuth: []
       responses:
         '200':
-          description: Profile retrieved successfully.
+          $ref: '#/components/responses/UserProfile'
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '404':
@@ -390,6 +390,24 @@ components:
       description: Send 1 when the client can persist a new refresh token. Rotation remains enabled for that session.
       schema: {type: string, enum: ['1']}
   responses:
+    UserProfile:
+      description: Profile retrieved successfully.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [message, data]
+            properties:
+              message: {type: string}
+              data:
+                type: object
+                required: [avatar_url]
+                properties:
+                  avatar_url:
+                    type: string
+                    format: uri
+                    nullable: true
+                    description: Published avatar URL on the configured CDN. Null indicates that the client should display initials.
     EmailDomainNotAllowed:
       description: The request or account email does not meet the institute email policy.
       content:

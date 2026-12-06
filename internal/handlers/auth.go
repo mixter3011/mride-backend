@@ -16,13 +16,15 @@ type AuthHandler struct {
 	authSvc     *services.AuthSvc
 	otpSvc      services.OTPService
 	emailPolicy utils.EmailPolicy
+	avatarURLs  services.AvatarURLs
 }
 
-func NewAuthHandler(authSvc *services.AuthSvc, otpSvc services.OTPService, emailPolicy utils.EmailPolicy) *AuthHandler {
+func NewAuthHandler(authSvc *services.AuthSvc, otpSvc services.OTPService, emailPolicy utils.EmailPolicy, avatarURLs services.AvatarURLs) *AuthHandler {
 	return &AuthHandler{
 		authSvc:     authSvc,
 		otpSvc:      otpSvc,
 		emailPolicy: emailPolicy,
+		avatarURLs:  avatarURLs,
 	}
 }
 
@@ -80,7 +82,7 @@ func (h *AuthHandler) GetProfile(c *gin.Context) {
 		return
 	}
 
-	user, err := h.authSvc.GetUserByID(userID.(int))
+	profile, err := h.authSvc.GetUserProfile(userID.(int))
 	if err != nil {
 		if c.FullPath() == "/me" {
 			c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "user_not_found", "message": "User not found"}})
@@ -90,7 +92,10 @@ func (h *AuthHandler) GetProfile(c *gin.Context) {
 		return
 	}
 
-	utils.SuccJSON(c, "Profile retrieved successfully", user)
+	utils.SuccJSON(c, "Profile retrieved successfully", struct {
+		*models.User
+		AvatarURL *string `json:"avatar_url"`
+	}{User: &profile.User, AvatarURL: h.avatarURLs.ForUser(*profile)})
 }
 
 func (h *AuthHandler) UpdateProfile(c *gin.Context) {

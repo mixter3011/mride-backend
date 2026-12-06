@@ -31,7 +31,11 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T06b | Enforce unique normalized emails with an additive migration and report legacy non-conforming accounts | [ ] | T06a | Case variants cannot register as duplicates. The read-only report lists invalid domains and normalization conflicts without deleting accounts |
 | T06c | Add hashed OTP audit records, 10-minute expiry, five attempts, resend limits, and single-use verification | [ ] | T06a | Fake-clock tests cover expiry, attempts, resend limits, account binding, and replay |
 | T06d | Persist `last_verified_at`, enforce `REVERIFY_DAYS`, and apply the policy to password recovery | [ ] | T06b, T06c | Tests cover re-verification and eligible recovery addresses. Define the password recovery contract because the backend has no reset route |
-| T07 | Avatars (upload only): columns `avatar_key`, `avatar_source` (`upload`/`none`), `avatar_updated_at`; presigned upload (<=2 MB, jpeg/png/webp) that requires an authenticated session — the sign-up flow is signup -> OTP verify -> session issued -> optional photo step, so no unauthenticated uploads; confirm step (verify object exists, sniff real type, strip EXIF, resize 256x256 WebP, versioned key `avatars/{user}/{timestamp}.webp`, delete raw upload); `DELETE /me/avatar`; computed `avatar_url` (CloudFront URL) in `/me` and every user payload (chat list, ride cards, passengers); null means initials; upload rate limit (e.g. 5/hour/user); optional env flag `AVATAR_REQUIRED` (default false) that makes join/create ride return 403 `avatar_required` when no photo | [ ] | T04 | Tests with a mocked S3 client: oversized and wrong-type rejected, unauthenticated upload rejected, EXIF stripped, old object cleaned up on replace, `/me` returns `avatar_url`; client contract entries added |
+| T07 | Upload-only avatars (T07a–T07d) | [~] | T04 | Authenticated upload after OTP verification, validated and processed images, deletion, avatar URLs in user payloads, optional ride gate |
+| T07a | Add reversible avatar metadata storage and return nullable CDN URLs in the profile endpoints | [x] | T04 | `/me` and `/auth/profile` return a nullable `avatar_url` and keep internal storage fields private |
+| T07b | Add presigned S3 uploads for verified accounts, with a per-user rate limit | [ ] | T07a, T06d | Sign-up OTP verification and authenticated sessions are required before uploads. The mock rejects unauthorized, oversized (>2 MB), and unsupported upload requests (allowed formats are JPEG, PNG, and WebP) |
+| T07c | Confirm uploads, process images, replace older avatars, and implement `DELETE /me/avatar` | [ ] | T07b | Verify the object and its real format, strip EXIF, emit 256×256 WebP at `avatars/{user}/{timestamp}.webp`, delete raw uploads, and clean up replaced or removed objects |
+| T07d | Return the CDN URL in remaining user payloads and add optional `AVATAR_REQUIRED` ride gate | [ ] | T07c | Chat lists, ride cards, passengers, and remaining user payloads include `avatar_url`. When enabled, missing photos return 403 `avatar_required` on join and create. The flag defaults to false |
 | T08 | ON HOLD: Google-based avatar sources (Workspace directory via service account, Google ID-token import, Gravatar). Waiting for the university to approve domain-wide delegation. Do not start. | [-] | T07 | — |
 | T09 | Nearby rides: `GET /rides/nearby` (PostGIS or bbox + haversine), radius/time window, ranking, `heading_deg`, `distance_m`, `is_live=false`, `my_role`, cap 30, ETag; empty list when none; never fabricate rides | [ ] | T02 | Tests for radius, window, exclusion of cancelled/expired, own rides included |
 | T10 | Places: `/places/saved` CRUD, `/places/campus`, `/places/recent`; single source of truth for pickup/destination (address text + coordinates) in the ride model; settings return addresses, not bare coordinates | [ ] | T00 | Migration; tests; no duplicate pickup/destination fields remain |
@@ -61,6 +65,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T05a] A ride may expire or complete during a background sweep. GET `/rides/active` stops listing completed rides, and GET `/rides/history` includes them. Existing clients continue to receive the same status values and response fields.
 - [T05b] The PostgreSQL lifecycle enum is internal. Existing ride responses keep the same fields and status values.
 - [T06a] Signup, sign-in, profile email edits, email OTP requests and verification, SMS OTP requests, and phone-change OTP requests enforce the institute email policy. Existing routes return HTTP 403 with the string `error` and `code=email_domain_not_allowed` for ineligible addresses. Flutter can display the existing error message.
+- [T07a] GET `/me` and GET `/auth/profile` add `data.avatar_url` as a CDN URL or `null`. Breaking? No. Flutter can display initials when the field is null.
 
 ## T01a probe examples
 
@@ -210,6 +215,15 @@ curl -i -H 'Content-Type: application/json' -H "Authorization: Bearer ${ACCESS_T
 
 Use test fixtures for SMS checks. An authenticated account with a disallowed email domain receives 403 before a code is generated or a phone update is written.
 
+## T07a profile examples
+
+```sh
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/me"
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/auth/profile"
+```
+
+Set optional `AVATAR_CDN_BASE_URL` to the HTTPS CloudFront base for published avatar objects. An unset CDN base or an account without a published avatar returns `data.avatar_url: null`. Migration 000003 runs at API startup. Before rolling out against the droplet database, confirm a fresh backup using the T01d command.
+
 ## Open questions / blockers
 <!-- Agent records blockers here with the exact question. -->
 
@@ -218,6 +232,12 @@ Use test fixtures for SMS checks. An authenticated account with a disallowed ema
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-06 — T07a — done
+- Done: Added numbered up/down migration 000003 for `avatar_key`, `avatar_source`, and `avatar_updated_at`. Existing users default to source `none`. Both authenticated profile endpoints expose the nullable CDN URL. The resolver accepts only published WebP keys under the profile owner's namespace.
+- Files touched: Numbered database migration, user model, CDN URL resolver and tests, configuration and sample environment, auth handler and tests, OpenAPI, and task notes.
+- Next session should know: T07b needs a durable account-bound OTP verification signal from T06d because the current API issues tokens before OTP verification. Credentialed S3 uploads, processing, cleanup, and other user payloads are scoped to T07b–T07d.
+- Verification: Build, vet, and the race-enabled suite passed with five existing skips. A profile-specific projection preserves the legacy passenger query. The up migration passed on disposable PostgreSQL 15 with an existing user and source constraint checks. The down file was reviewed and left unrun. The backend was not deployed.
 
 ### 2026-12-06 — T06a — done
 - Reproduction: Before the fix, the Go route fixture returned 200 and reached the fake email sender for a lookalike domain. Curl against the same local endpoint after the fix returned 403 with `code=email_domain_not_allowed`.

@@ -25,6 +25,7 @@ type Config struct {
 	Environment         string
 	AllowedEmailDomains string
 	TestEmailAllowlist  string
+	AvatarCDNBaseURL    string
 }
 
 func Load() *Config {
@@ -47,6 +48,7 @@ func Load() *Config {
 		Environment:         os.Getenv("ENV"),
 		AllowedEmailDomains: os.Getenv("ALLOWED_EMAIL_DOMAINS"),
 		TestEmailAllowlist:  os.Getenv("TEST_EMAIL_ALLOWLIST"),
+		AvatarCDNBaseURL:    os.Getenv("AVATAR_CDN_BASE_URL"),
 	}
 }
 

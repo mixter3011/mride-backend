@@ -32,6 +32,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	avatarURLs, err := services.NewAvatarURLs(cfg.AvatarCDNBaseURL)
+	if err != nil {
+		log.Fatal(err)
+	}
 	r := gin.New()
 	if err := middleware.ConfigureTrustedProxies(r, cfg.TrustedProxyIPs); err != nil {
 		log.Fatal(err)
@@ -98,7 +102,7 @@ func main() {
 	subscriptionChatSvc := services.NewSubscriptionChatSvc(database, webSocketSvc, notificationSvc)
 	fmt.Println("Subscription chat service created")
 
-	authHandler := handlers.NewAuthHandler(authSvc, otpSvc, emailPolicy)
+	authHandler := handlers.NewAuthHandler(authSvc, otpSvc, emailPolicy, avatarURLs)
 	fmt.Println("Creating handlers...")
 	otpHandler := handlers.NewOTPHandler(otpSvc, authSvc, emailPolicy)
 	fmt.Println("OTP handler created")
