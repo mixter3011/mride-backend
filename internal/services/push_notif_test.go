@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -19,6 +20,46 @@ func setupPushTestDB(t *testing.T) *gorm.DB {
 	assert.NoError(t, err)
 
 	return db
+}
+
+func TestRegisterDeviceTokenHandlesConcurrentInsert(t *testing.T) {
+	db := setupPushTestDB(t)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	service := &PushNotificationSvc{db: db}
+	const token = "fixture-device-token"
+	originalTime := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	// Model the conflicting row becoming visible just before the insert.
+	callback := db.Callback().Create()
+	require.NoError(t, callback.Before("gorm:create").Register("fixture:competing_registration", func(tx *gorm.DB) {
+		result := tx.Exec(
+			"INSERT INTO device_tokens (user_id, token, platform, is_active, last_used, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+			1, token, "android", false, originalTime, originalTime, originalTime,
+		)
+		tx.AddError(result.Error)
+	}))
+	require.NoError(t, service.RegisterDeviceToken(2, token, "ios"))
+	require.NoError(t, callback.Remove("fixture:competing_registration"))
+
+	var rows []DeviceToken
+	require.NoError(t, db.Find(&rows).Error)
+	require.Len(t, rows, 1)
+	require.Equal(t, uint(2), rows[0].UserID)
+	require.Equal(t, "ios", rows[0].Platform)
+	require.True(t, rows[0].IsActive)
+	require.True(t, rows[0].CreatedAt.Equal(originalTime))
+	require.True(t, rows[0].LastUsed.After(originalTime))
+	require.True(t, rows[0].UpdatedAt.After(originalTime))
+
+	oldOwner, err := service.GetUserDeviceTokens(1)
+	require.NoError(t, err)
+	require.Empty(t, oldOwner)
+	require.NoError(t, service.RegisterDeviceToken(2, token, "ios"))
+	var registrationCount int64
+	require.NoError(t, db.Model(&DeviceToken{}).Count(&registrationCount).Error)
+	require.EqualValues(t, 1, registrationCount)
 }
 
 func TestPushRegisterDeviceToken(t *testing.T) {

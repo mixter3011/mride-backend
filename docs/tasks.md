@@ -63,7 +63,11 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T14b | Add typed notification metadata and `deep_link` to the existing notification API | [ ] | T14a | List, read, read-all, and unread-count retain caller scope. Tests cover typed payloads and malformed legacy data |
 | T14c | Group consecutive unread chat notifications | [ ] | T14b | Tests cover boundaries across conversations, read rows, and other event types, plus consistent read counts |
 | T14d | Enrich chat lists and trace the reported "57w ago" display using an affected payload | [ ] | T14a, T07a | Chat list includes route, departure time, role, ride status, unread count, counterpart name, and `avatar_url`. Verify the relative age against the source timestamp and client parsing |
-| T15 | FCM audit: `device_tokens` table, upsert on register, prune unregistered tokens, remove on logout, credentials from env; document the APNs key upload for the new iOS app and pruning of tokens from `com.example.mride` | [ ] | T04 | Tests with a fake sender; docs note added |
+| T15 | FCM device registration, token cleanup, and setup audit (T15a–T15d) | [~] | T04 | Focused registration and fake-sender tests plus setup documentation |
+| T15a | Make registration atomic on the existing `device_tokens` table | [x] | T04 | Tests cover a competing insert, repeat registration, reactivation, and account reassignment |
+| T15b | Prune tokens that FCM reports as unregistered | [ ] | T15a | Fake sender tests cover unregistered, retryable, and payload failures. An in-flight send cannot disable a newer registration |
+| T15c | Remove the applicable push registrations on logout | [ ] | T15a | A single-device logout preserves the user's other devices. Logout-all deactivates the caller's devices |
+| T15d | Audit environment credentials and document the iOS APNs and legacy-token rollout | [ ] | T15b | Document the APNs key upload for `com.mriirs.mride` in `mridefront` and how to retire tokens from `com.example.mride` based on reliable evidence |
 | T16 | Hardening: app-level rate limits (auth/OTP/documents), security headers, request size limits, graceful shutdown (drain WebSockets), authorisation sweep with IDOR tests, `Idempotency-Key` on create/join/leave, row lock around seat decrement | [ ] | T06, T13 | Concurrent-join test cannot overbook; IDOR tests pass |
 | T17 | Finalise: `openapi.yaml` for all new/changed endpoints, complete `.env.example`, curl examples, final "Client contract changes", list of deferred items and hooks | [ ] | all | Spec validates; env vars all documented |
 
@@ -92,6 +96,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T12a] Verification assessment is an internal backend package.
 - [T13a] GET `/rides/{id}/driver-verification` is available to active passengers on scheduled or started rides. Flutter can display the declared `vehicle_model` and `masked_plate` when present. Display a verified label only when `verified` is true. Breaking? No.
 - [T14a] GET `/notifications` returns UTC `created_at` and `updated_at`. Flutter can suppress relative age when the optional `timestamp_unknown` flag is true. Breaking? No.
+- [T15a] POST `/push/register` now handles overlapping requests atomically. Flutter can repeat registration with its current token and platform. Breaking? No.
 
 ## T01a probe examples
 
@@ -302,6 +307,15 @@ curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/notification
 
 Creation and update times use ISO-8601 UTC. A legacy row with no creation timestamp keeps its existing zero-time string and adds `timestamp_unknown: true`.
 
+## T15a device registration example
+
+```sh
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+  --data-binary @push-registration.json "${API_BASE_URL}/push/register"
+```
+
+Use a private test request file with the device's `token` and `platform` (`ios`, `android`, or `web`). Registration returns HTTP 200 on a push-enabled API and associates the token with the signed-in account.
+
 ## Open questions / blockers
 <!-- Agent records blockers here with the exact question. -->
 
@@ -312,6 +326,13 @@ Creation and update times use ISO-8601 UTC. A legacy row with no creation timest
 - [T14d] Which screen showed "57w ago", and what timestamp value did the affected response contain? A redacted response containing just the timestamp and field name is sufficient for triage.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-07 — T15a — done
+
+- The push service first looked up the token and then inserted it. The regression fixture injected a competing insert and reproduced a unique constraint error. Registration now uses one upsert on the existing token index and preserves the row's identity and creation time.
+- Updated the push service, registration regression test, OpenAPI, and task notes. The fixture covers reactivation, account reassignment, and repeated registrations on the same row.
+- Build, vet, focused registration tests, and the full race-enabled suite passed with five existing test skips. OpenAPI YAML and internal references validated.
+- T15b–T15d cover sender pruning, logout cleanup, and Firebase/APNs rollout. The current token table stores the platform and has no app bundle identifier for directly identifying legacy iOS registrations.
 
 ### 2026-12-07 — T14a — done
 

@@ -11,6 +11,7 @@ import (
 	"firebase.google.com/go/v4/messaging"
 	"google.golang.org/api/option"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"mride-backend/internal/models"
 )
@@ -105,31 +106,20 @@ func NewPushNotificationSvc(db *gorm.DB, firebaseCredentials string, webSocketSv
 }
 
 func (p *PushNotificationSvc) RegisterDeviceToken(userID uint, token, platform string) error {
-	now := time.Now()
-
-	var existingToken DeviceToken
-	err := p.db.Where("token = ?", token).First(&existingToken).Error
-
-	if err == gorm.ErrRecordNotFound {
-
-		deviceToken := DeviceToken{
-			UserID:   userID,
-			Token:    token,
-			Platform: platform,
-			IsActive: true,
-			LastUsed: now,
-		}
-		return p.db.Create(&deviceToken).Error
-	} else if err != nil {
-		return err
+	now := time.Now().UTC()
+	device := DeviceToken{
+		UserID:    userID,
+		Token:     token,
+		Platform:  platform,
+		IsActive:  true,
+		LastUsed:  now,
+		CreatedAt: now,
+		UpdatedAt: now,
 	}
-
-	return p.db.Model(&existingToken).Updates(map[string]interface{}{
-		"user_id":   userID,
-		"is_active": true,
-		"last_used": now,
-		"platform":  platform,
-	}).Error
+	return p.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "token"}},
+		DoUpdates: clause.AssignmentColumns([]string{"user_id", "platform", "is_active", "last_used", "updated_at"}),
+	}).Create(&device).Error
 }
 
 func (p *PushNotificationSvc) UnregisterDeviceToken(userID uint, token string) error {
