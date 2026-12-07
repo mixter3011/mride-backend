@@ -24,9 +24,14 @@ type NotificationData struct {
 	ActionType string `json:"action_type,omitempty"`
 }
 
+type NotificationListItem struct {
+	Notification
+	TimestampUnknown bool `json:"timestamp_unknown,omitempty"`
+}
+
 type NotificationsResp struct {
-	Notifications []Notification `json:"notifications"`
-	UnreadCount   int            `json:"unread_count"`
+	Notifications []NotificationListItem `json:"notifications"`
+	UnreadCount   int                    `json:"unread_count"`
 }
 
 const (

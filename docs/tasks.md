@@ -58,7 +58,11 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T13a | Add the passenger-only `GET /rides/{id}/driver-verification` summary | [x] | T11a | Active passengers on scheduled or started rides can see the declared vehicle model and a masked plate, with `verified: false` pending the approval integration. Missing and inaccessible rides return the same 404 |
 | T13b | Enforce the driver approval and approved RC plate match on ride creation | [ ] | T12d | `POST /rides` returns 403 `driver_not_verified` unless the caller is approved and the plate matches an approved RC. Store the approved vehicle linkage on new rides and resolve rollout for `POST /ride/create` |
 | T13c | Return approval-backed verification and validity dates to authorized passengers | [ ] | T13a, T13b | Only linked and currently approved vehicles receive the verified label. Responses contain only the label, vehicle model, masked plate, and available validity dates |
-| T14 | Notifications data model: typed rows, grouping of consecutive unread chat messages, ISO-8601 UTC timestamps, find and fix the cause of "57w ago" values, endpoints (list, read, read-all, unread-count) with `deep_link`; chat list includes route, departure time, role, ride status, unread count, counterpart name and `avatar_url` | [ ] | T04 | Tests; old malformed rows handled |
+| T14 | Notifications and chat list (T14a–T14d) | [~] | T04 | Tested timestamp and legacy row handling, typed notifications, grouping, deep links, and richer chat lists |
+| T14a | Normalize notification list timestamps and identify missing legacy creation times | [x] | T04 | Authenticated list tests cover UTC output, missing timestamps, and account isolation |
+| T14b | Add typed notification metadata and `deep_link` to the existing notification API | [ ] | T14a | List, read, read-all, and unread-count retain caller scope. Tests cover typed payloads and malformed legacy data |
+| T14c | Group consecutive unread chat notifications | [ ] | T14b | Tests cover boundaries across conversations, read rows, and other event types, plus consistent read counts |
+| T14d | Enrich chat lists and trace the reported "57w ago" display using an affected payload | [ ] | T14a, T07a | Chat list includes route, departure time, role, ride status, unread count, counterpart name, and `avatar_url`. Verify the relative age against the source timestamp and client parsing |
 | T15 | FCM audit: `device_tokens` table, upsert on register, prune unregistered tokens, remove on logout, credentials from env; document the APNs key upload for the new iOS app and pruning of tokens from `com.example.mride` | [ ] | T04 | Tests with a fake sender; docs note added |
 | T16 | Hardening: app-level rate limits (auth/OTP/documents), security headers, request size limits, graceful shutdown (drain WebSockets), authorisation sweep with IDOR tests, `Idempotency-Key` on create/join/leave, row lock around seat decrement | [ ] | T06, T13 | Concurrent-join test cannot overbook; IDOR tests pass |
 | T17 | Finalise: `openapi.yaml` for all new/changed endpoints, complete `.env.example`, curl examples, final "Client contract changes", list of deferred items and hooks | [ ] | all | Spec validates; env vars all documented |
@@ -87,6 +91,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T11a] GET `/driver/status` returns the signed-in account's `data.status`. Accounts without a driver profile receive `not_started`. Breaking? No. Flutter can read it with the existing access token.
 - [T12a] Verification assessment is an internal backend package.
 - [T13a] GET `/rides/{id}/driver-verification` is available to active passengers on scheduled or started rides. Flutter can display the declared `vehicle_model` and `masked_plate` when present. Display a verified label only when `verified` is true. Breaking? No.
+- [T14a] GET `/notifications` returns UTC `created_at` and `updated_at`. Flutter can suppress relative age when the optional `timestamp_unknown` flag is true. Breaking? No.
 
 ## T01a probe examples
 
@@ -289,6 +294,14 @@ curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" \
 
 An active passenger on a scheduled or started ride receives HTTP 200. The summary reports `verified: false` pending approval integration. When the plate has a usable numeric suffix, `masked_plate` shows its last four digits, for example `****0123`. A missing ride or a ride unavailable to the caller returns 404 `ride_not_found`.
 
+## T14a notification list example
+
+```sh
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/notifications?limit=20&offset=0"
+```
+
+Creation and update times use ISO-8601 UTC. A legacy row with no creation timestamp keeps its existing zero-time string and adds `timestamp_unknown: true`.
+
 ## Open questions / blockers
 <!-- Agent records blockers here with the exact question. -->
 
@@ -296,8 +309,16 @@ An active passenger on a scheduled or started ride receives HTTP 200. The summar
 - [T00] Is there a documented local startup command or Compose stack? The repository identifies `./cmd/server` and includes production Compose definitions.
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
 - [T13b] Once T12 approval records are available, may the existing `POST /ride/create` also return 403 `driver_not_verified` so the legacy path enforces the same gate as `POST /rides`?
+- [T14d] Which screen showed "57w ago", and what timestamp value did the affected response contain? A redacted response containing just the timestamp and field name is sufficient for triage.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-07 — T14a — done
+
+- The authenticated list fixture reproduced an offset timestamp in the JSON. The backend serialized the database timestamp directly. The list now normalizes timestamps to UTC and flags missing creation times without inventing a replacement timestamp.
+- Updated notification models and list service, the authenticated regression test, OpenAPI, and task notes. The fixture covers a legacy row with null timestamps, a row with an offset, and another account's row.
+- Build, vet, the focused regression test, and the full race-enabled suite passed with five existing skips. OpenAPI YAML and internal references validated.
+- The exact "57w ago" display remains unverified. The backend sends absolute times. T14d needs the affected response or the Flutter parser to trace the display.
 
 ### 2026-12-07 — T13a — done
 

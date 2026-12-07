@@ -14,6 +14,56 @@ x-request-policy:
     response:
       $ref: '#/components/responses/AuthRateLimited'
 paths:
+  /notifications:
+    get:
+      summary: List the caller's notifications
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema: {type: integer, default: 20}
+        - name: offset
+          in: query
+          schema: {type: integer, default: 0}
+      responses:
+        '200':
+          description: Newest notifications first, with missing creation timestamps last.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: object
+                    required: [notifications, unread_count]
+                    properties:
+                      unread_count: {type: integer, minimum: 0}
+                      notifications:
+                        type: array
+                        items:
+                          type: object
+                          required: [id, user_id, type, title, message, data, read, created_at, updated_at]
+                          properties:
+                            id: {type: integer, format: int64}
+                            user_id: {type: integer, format: int64}
+                            type: {type: string}
+                            title: {type: string}
+                            message: {type: string}
+                            data:
+                              description: Legacy JSON payload, which may be null.
+                            read: {type: boolean}
+                            created_at: {type: string, format: date-time, description: UTC creation time.}
+                            updated_at: {type: string, format: date-time, description: UTC update time.}
+                            timestamp_unknown:
+                              type: boolean
+                              description: Present and true when creation time is missing. Suppress relative age for this row.
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '500':
+          description: Notification list could not be loaded.
   /healthz:
     get:
       summary: Check API process liveness

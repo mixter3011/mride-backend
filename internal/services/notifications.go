@@ -168,7 +168,7 @@ func (n *NotificationSvc) GetUserNotifications(userID uint, limit, offset int) (
 
 	var notifications []models.Notification
 	if err := n.db.Where("user_id = ?", userID).
-		Order("created_at DESC").
+		Order("created_at DESC NULLS LAST, id DESC").
 		Limit(limit).
 		Offset(offset).
 		Find(&notifications).Error; err != nil {
@@ -182,8 +182,18 @@ func (n *NotificationSvc) GetUserNotifications(userID uint, limit, offset int) (
 		unreadCount = 0
 	}
 
+	items := make([]models.NotificationListItem, 0, len(notifications))
+	for _, notification := range notifications {
+		notification.CreatedAt = notification.CreatedAt.UTC()
+		notification.UpdatedAt = notification.UpdatedAt.UTC()
+		items = append(items, models.NotificationListItem{
+			Notification:     notification,
+			TimestampUnknown: notification.CreatedAt.IsZero(),
+		})
+	}
+
 	return &models.NotificationsResp{
-		Notifications: notifications,
+		Notifications: items,
 		UnreadCount:   int(unreadCount),
 	}, nil
 }
