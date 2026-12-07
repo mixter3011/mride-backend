@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/joho/godotenv"
 )
@@ -26,6 +28,18 @@ type Config struct {
 	AllowedEmailDomains string
 	TestEmailAllowlist  string
 	AvatarCDNBaseURL    string
+	ReverifyDays        string
+}
+
+func (c *Config) ReverificationPeriod() (time.Duration, error) {
+	if strings.TrimSpace(c.ReverifyDays) == "" {
+		return 0, nil
+	}
+	days, err := strconv.Atoi(strings.TrimSpace(c.ReverifyDays))
+	if err != nil || days < 0 || days > 3650 {
+		return 0, errors.New("REVERIFY_DAYS must be between 0 and 3650")
+	}
+	return time.Duration(days) * 24 * time.Hour, nil
 }
 
 func Load() *Config {
@@ -49,6 +63,7 @@ func Load() *Config {
 		AllowedEmailDomains: os.Getenv("ALLOWED_EMAIL_DOMAINS"),
 		TestEmailAllowlist:  os.Getenv("TEST_EMAIL_ALLOWLIST"),
 		AvatarCDNBaseURL:    os.Getenv("AVATAR_CDN_BASE_URL"),
+		ReverifyDays:        os.Getenv("REVERIFY_DAYS"),
 	}
 }
 

@@ -98,6 +98,9 @@ func (a *AuthSvc) SignIn(req models.SignInReq) (*models.AuthResp, error) {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&lockedUser, user.ID).Error; err != nil {
 			return err
 		}
+		if lockedUser.PasswordHash != user.PasswordHash || lockedUser.Email != user.Email {
+			return fmt.Errorf("invalid credentials")
+		}
 		var err error
 		response, err = a.issueSession(tx, lockedUser, req.RotateRefresh)
 		return err

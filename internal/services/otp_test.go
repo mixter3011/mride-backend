@@ -28,7 +28,7 @@ func TestGenCodeFormat(t *testing.T) {
 }
 
 func TestOTPChallengePolicy(t *testing.T) {
-	db := testutils.SetupTestDB(t, &models.User{}, &models.OTPChallenge{})
+	db := testutils.SetupTestDB(t, &models.User{}, &models.OTPChallenge{}, &models.AccountEmailVerification{})
 	now := time.Date(2026, time.December, 7, 12, 0, 0, 0, time.UTC)
 	otp := services.NewOTPSvc(db.Session(&gorm.Session{NowFunc: func() time.Time { return now }}), "testSID", "testToken", "+10000000000", "fixture-key")
 	for _, email := range []string{"first@example.test", "second@example.test"} {

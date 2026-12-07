@@ -26,11 +26,11 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T05 | Ride lifecycle (T05a–T05b) | [x] | T00 | Migration up/down and worker tests with a fake clock |
 | T05a | Run a recurring worker that expires unstarted rides and completes overdue started rides | [x] | T00 | Fake-clock tests cover boundaries, batch processing, and repeat runs. Completed rides appear in history |
 | T05b | Add reversible enum storage for scheduled, in_progress, completed, cancelled, and expired | [x] | T05a | Numbered additive up/down migration with indexed lifecycle reads and a compatibility path for existing rows and mobile status fields |
-| T06 | Institute email and OTP guardrails (T06a–T06d) | [~] | T04 | Exact domains, staging-only test addresses, normalized uniqueness, hardened OTPs, and re-verification |
+| T06 | Institute email and OTP guardrails (T06a–T06d) | [x] | T04 | Exact domains, staging-only test addresses, normalized uniqueness, hardened OTPs, and re-verification |
 | T06a | Configure exact email-domain checks and staging-only exact-address allowlisting on existing auth and OTP routes | [x] | T04 | Tests reject lookalike domains and subdomains, ignore the allowlist in production, and verify that rejected OTP requests never reach the sender |
 | T06b | Enforce unique normalized emails with an additive migration and report legacy non-conforming accounts | [x] | T06a | Case variants cannot register as duplicates. The read-only report lists invalid domains and normalization conflicts without deleting accounts |
 | T06c | Add hashed OTP audit records, 10-minute expiry, five attempts, resend limits, and single-use verification | [x] | T06a | Fake-clock tests cover expiry, attempts, resend limits, account binding, and replay |
-| T06d | Persist `last_verified_at`, enforce `REVERIFY_DAYS`, and apply the policy to password recovery | [ ] | T06b, T06c | Tests cover re-verification and eligible recovery addresses. Define the password recovery contract because the backend has no reset route |
+| T06d | Persist `last_verified_at`, enforce `REVERIFY_DAYS`, and apply the policy to password recovery | [x] | T06b, T06c | Tests cover re-verification and eligible recovery addresses. Password recovery has a documented request and confirmation contract |
 | T07 | Upload-only avatars (T07a–T07d) | [~] | T04 | Authenticated upload after OTP verification, validated and processed images, deletion, avatar URLs in user payloads, optional ride gate |
 | T07a | Add reversible avatar metadata storage and return nullable CDN URLs in the profile endpoints | [x] | T04 | `/me` and `/auth/profile` return a nullable `avatar_url` and keep internal storage fields private |
 | T07b | Add presigned S3 uploads for verified accounts, with a per-user rate limit | [ ] | T07a, T06d | Sign-up OTP verification and authenticated sessions are required before uploads. The mock rejects unauthorized, oversized (>2 MB), and unsupported upload requests (allowed formats are JPEG, PNG, and WebP) |
@@ -100,6 +100,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T06a] Signup, sign-in, profile email edits, email OTP requests and verification, SMS OTP requests, and phone-change OTP requests enforce the institute email policy. Existing routes return HTTP 403 with the string `error` and `code=email_domain_not_allowed` for ineligible addresses. Flutter can display the existing error message.
 - [T06b] POST `/auth/signup` and PUT `/update/profile` return the existing HTTP 400 `email already registered` error for case variants of another account's address. Existing sign-in credentials use their stored spelling. Breaking? No.
 - [T06c] Email, phone, and phone-change OTPs are account-bound, expire after ten minutes, and allow five failed attempts per code. Send routes can return HTTP 429 with `code=otp_rate_limited`. Users with an in-flight code issued before the migration need to request a fresh code. Request field names and successful responses stay compatible.
+- [T06d] POST `/auth/recovery/request` and POST `/auth/recovery/confirm` provide password recovery. When `REVERIFY_DAYS` is enabled, Flutter should direct a caller that receives HTTP 403 `email_verification_required` to the email OTP flow and retry after verification. The default is zero during client rollout.
 - [T07a] GET `/me` and GET `/auth/profile` add `data.avatar_url` as a CDN URL or `null`. Breaking? No. Flutter can display initials when the field is null.
 - [T09] GET `/rides/nearby` adds `window_hours`, `heading_deg`, `distance_m`, and `is_live=false`. The default window is 24 hours for other drivers' rides. The caller's upcoming rides stay first even outside that window. Results cap at 30, and empty results return `data: []`. Clients that send `If-None-Match` can reuse their stored result on HTTP 304.
 - [T10a] GET and POST `/places/saved`, and GET, PUT, and DELETE `/places/saved/{id}`, manage the signed-in user's saved places. Each write takes a label, address, latitude, and longitude. PUT replaces all four values. The Flutter client can use these routes for saved addresses. Breaking? No.
@@ -282,6 +283,15 @@ curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application
 
 Each OTP purpose accepts one request per minute and five per rolling ten minutes per account. Migration 000007 creates the challenge audit table. Confirm a fresh backup using the T01d command before deploying.
 
+## T06d password recovery examples
+
+```sh
+curl -i -H 'Content-Type: application/json' --data-binary @recovery-request.json "${API_BASE_URL}/auth/recovery/request"
+curl -i -H 'Content-Type: application/json' --data-binary @recovery-confirm.json "${API_BASE_URL}/auth/recovery/confirm"
+```
+
+The request accepts `email`. The confirmation accepts `email`, `code`, `password`, and `confirm_password`. Use a private test fixture with the account's exact stored email. An eligible request receives a generic acknowledgement. Confirmation consumes the code, updates the password, records email verification, and revokes refresh families. Confirm a fresh backup using the T01d command before deploying migration 000008.
+
 ## T07a profile examples
 
 ```sh
@@ -371,6 +381,13 @@ The join returns HTTP 200 after the seat is reserved. Competing requests for the
 - [T14d] Which screen showed "57w ago", and what timestamp value did the affected response contain? A redacted response containing just the timestamp and field name is sufficient for triage.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-07 — T06d — done
+
+- Migration 000008 stores verification dates per account and address. The optional `REVERIFY_DAYS` gate uses the current login email for protected HTTP routes and new socket handshakes. Profile, email OTP, and logout routes remain available for re-verification.
+- Password recovery applies the institute policy, sends an independent code, and atomically consumes it with the password update and refresh-family revocation. Legacy access tokens issued without a family retain their signed expiry.
+- Updated startup wiring, config, OTP and auth services, middleware, recovery route tests, environment sample, and OpenAPI. The fixture verifies a stale account, policy rejection, the generic response for an unknown address, successful reset and replay rejection, and a subsequent email change.
+- Build, vet, focused tests, and the race-enabled suite passed with five existing skips. Disposable PostgreSQL verified the up migration and the separation of legacy and recovery challenges.
 
 ### 2026-12-07 — T06c — done
 

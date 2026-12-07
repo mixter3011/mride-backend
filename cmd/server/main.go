@@ -28,6 +28,10 @@ func main() {
 	if err := cfg.ValidateJWTSecret(); err != nil {
 		log.Fatal(err)
 	}
+	reverifyPeriod, err := cfg.ReverificationPeriod()
+	if err != nil {
+		log.Fatal(err)
+	}
 	emailPolicy, err := utils.NewEmailPolicy(cfg.AllowedEmailDomains, cfg.Environment, cfg.TestEmailAllowlist)
 	if err != nil {
 		log.Fatal(err)
@@ -159,8 +163,10 @@ func main() {
 	r.POST("/auth/signup", authHandler.SignUp)
 	r.POST("/auth/signin", authHandler.SignIn)
 	r.POST("/auth/refresh", authHandler.RefreshToken)
+	handlers.RegisterPasswordRecovery(r, authSvc, otpSvc, emailPolicy)
 
-	protected := r.Group("/", middleware.AuthMiddleware(jwtSvc))
+	recentEmail := middleware.RequireRecentEmailVerification(authSvc, reverifyPeriod)
+	protected := r.Group("/", middleware.AuthMiddleware(jwtSvc), recentEmail)
 	handlers.RegisterSavedPlaces(protected, services.NewSavedPlacesSvc(database))
 	{
 		protected.GET("/driver/status", handlers.NewDriverStatusHandler(services.NewDriverSvc(database)))
@@ -247,7 +253,7 @@ func main() {
 		protected.POST("/ws/cleanup", webSocketHandler.CleanupStaleConnections)
 	}
 
-	r.GET("/ws", middleware.WebSocketAuthMiddleware(jwtSvc), webSocketHandler.HandleWebSocket)
+	r.GET("/ws", middleware.WebSocketAuthMiddleware(jwtSvc), recentEmail, webSocketHandler.HandleWebSocket)
 
 	srv := &http.Server{
 		Addr:           ":" + cfg.Port,

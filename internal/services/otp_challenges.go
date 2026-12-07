@@ -16,12 +16,13 @@ import (
 )
 
 const (
-	OTPEmail       = "email"
-	OTPPhone       = "phone"
-	OTPPhoneChange = "phone_change"
-	otpLifetime    = 10 * time.Minute
-	otpResendDelay = time.Minute
-	otpMaxAttempts = 5
+	OTPEmail         = "email"
+	OTPPhone         = "phone"
+	OTPPhoneChange   = "phone_change"
+	OTPPasswordReset = "password_reset"
+	otpLifetime      = 10 * time.Minute
+	otpResendDelay   = time.Minute
+	otpMaxAttempts   = 5
 )
 
 var (
@@ -37,7 +38,8 @@ func (o *OTPSvc) SaveChallenge(userID int, purpose, destination, code string) er
 	return o.withOTPAccount(userID, func(tx *gorm.DB) error {
 		now := o.now().UTC()
 		var recent []models.OTPChallenge
-		if err := tx.Select("created_at").Where("user_id = ? AND purpose = ? AND created_at > ?", userID, purpose, now.Add(-otpLifetime)).
+		channel, recovery := challengeScope(purpose)
+		if err := tx.Select("created_at").Where("user_id = ? AND purpose = ? AND is_recovery = ? AND created_at > ?", userID, channel, recovery, now.Add(-otpLifetime)).
 			Order("created_at DESC").Limit(otpMaxAttempts).Find(&recent).Error; err != nil {
 			return err
 		}
@@ -46,7 +48,7 @@ func (o *OTPSvc) SaveChallenge(userID int, purpose, destination, code string) er
 		}
 		scope := o.otpDigest(userID, purpose, destination, "")
 		return tx.Create(&models.OTPChallenge{
-			UserID: userID, Purpose: purpose, DestinationDigest: scope,
+			UserID: userID, Purpose: channel, IsRecovery: recovery, DestinationDigest: scope,
 			CodeDigest: o.otpDigest(userID, purpose, destination, code),
 			CreatedAt:  now, ExpiresAt: now.Add(otpLifetime),
 		}).Error
@@ -54,10 +56,15 @@ func (o *OTPSvc) SaveChallenge(userID int, purpose, destination, code string) er
 }
 
 func (o *OTPSvc) VerifyChallenge(userID int, purpose, destination, code string) error {
+	return o.verifyChallenge(userID, purpose, destination, code, nil)
+}
+
+func (o *OTPSvc) verifyChallenge(userID int, purpose, destination, code string, apply func(*gorm.DB, time.Time) error) error {
 	outcome := errInvalidOTP
 	err := o.withOTPAccount(userID, func(tx *gorm.DB) error {
 		var challenge models.OTPChallenge
-		err := tx.Where("user_id = ? AND purpose = ?", userID, purpose).
+		channel, recovery := challengeScope(purpose)
+		err := tx.Where("user_id = ? AND purpose = ? AND is_recovery = ?", userID, channel, recovery).
 			Order("created_at DESC, id DESC").Take(&challenge).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
@@ -78,6 +85,16 @@ func (o *OTPSvc) VerifyChallenge(userID int, purpose, destination, code string) 
 		if !hmac.Equal(challenge.CodeDigest, o.otpDigest(userID, purpose, destination, code)) {
 			return row.Update("attempts", challenge.Attempts+1).Error
 		}
+		if purpose == OTPEmail {
+			if err := storeEmailVerification(tx, userID, destination, now); err != nil {
+				return err
+			}
+		}
+		if apply != nil {
+			if err := apply(tx, now); err != nil {
+				return err
+			}
+		}
 		outcome = nil
 		return row.Update("used_at", now).Error
 	})
@@ -85,6 +102,13 @@ func (o *OTPSvc) VerifyChallenge(userID int, purpose, destination, code string) 
 		return err
 	}
 	return outcome
+}
+
+func challengeScope(purpose string) (string, bool) {
+	if purpose == OTPPasswordReset {
+		return OTPEmail, true
+	}
+	return purpose, false
 }
 
 func (o *OTPSvc) withOTPAccount(userID int, apply func(*gorm.DB) error) error {
@@ -98,7 +122,7 @@ func (o *OTPSvc) withOTPAccount(userID int, apply func(*gorm.DB) error) error {
 }
 
 func (o *OTPSvc) otpDigest(userID int, purpose, destination, code string) []byte {
-	if purpose == OTPEmail {
+	if purpose == OTPEmail || purpose == OTPPasswordReset {
 		destination = strings.ToLower(destination)
 	}
 	digest := hmac.New(sha256.New, o.challengeKey)

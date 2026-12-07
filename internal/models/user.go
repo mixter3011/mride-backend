@@ -90,12 +90,19 @@ type OTPChallenge struct {
 	ID                uint
 	UserID            int
 	Purpose           string
+	IsRecovery        bool
 	DestinationDigest []byte `json:"-"`
 	CodeDigest        []byte `json:"-"`
 	Attempts          int
 	ExpiresAt         time.Time
 	UsedAt            *time.Time
 	CreatedAt         time.Time
+}
+
+type AccountEmailVerification struct {
+	UserID         int    `gorm:"primaryKey;autoIncrement:false" json:"-"`
+	Email          string `gorm:"primaryKey" json:"-"`
+	LastVerifiedAt time.Time
 }
 
 type EmailVerifyReq struct {
