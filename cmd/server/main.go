@@ -182,6 +182,7 @@ func main() {
 		protected.POST("/ride/create", rideHandler.CreateRide)
 		protected.GET("/rides/my", rideHandler.GetMyRides)
 		protected.GET("/rides/history", handlers.NewRideHistoryHandler(rideSvc))
+		protected.GET("/rides/:id/driver-verification", handlers.NewRideDriverVerificationHandler(rideSvc))
 		protected.POST("/ride/:id/join", rideHandler.JoinRide)
 		protected.DELETE("/ride/:id/delete", rideHandler.DeleteRide)
 		protected.DELETE("/ride/:id/leave", rideHandler.LeaveRide)

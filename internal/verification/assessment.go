@@ -82,18 +82,20 @@ func Assess(ctx context.Context, provider VerificationProvider, document Documen
 	}
 
 	if document.Kind == Registration {
-		plate := normalizePlate(evidence.Plate)
+		plate := NormalizePlate(evidence.Plate)
 		switch {
 		case plate == "":
 			result.Reasons = append(result.Reasons, PlateUnreadable)
-		case plate != normalizePlate(vehiclePlate):
+		case plate != NormalizePlate(vehiclePlate):
 			result.Reasons = append(result.Reasons, PlateMismatch)
 		}
 	}
 	return result, nil
 }
 
-func normalizePlate(plate string) string {
+// NormalizePlate folds ASCII letters to uppercase and removes spaces and
+// hyphens. Unsupported characters yield an empty string.
+func NormalizePlate(plate string) string {
 	var normalized strings.Builder
 	for _, char := range strings.TrimSpace(plate) {
 		switch {

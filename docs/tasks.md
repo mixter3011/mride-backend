@@ -54,7 +54,10 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T12c | Connect OCR and the remaining verification rules to driver submissions | [ ] | T11d, T12b | Check document formats, fuzzy name matching, cross-account duplicate hashes, blur, and screenshots. Persist findings for `needs_review` while keeping OCR-only submissions publicly `submitted`. Provider failures remain eligible for retry |
 | T12d | Add feature-flagged admin endpoints to list, approve, and reject documents and remove avatars | [ ] | T12c, T07c | Tests cover the flag, admin authorization, approval and rejection, and avatar removal |
 | T12e | Add the nightly driver document expiry job | [ ] | T12d | Tests use a fake clock to cover expiry and repeat-safe reminders at 14, 7, and 1 days |
-| T13 | Ride creation gate and passenger view: `POST /rides` returns 403 `driver_not_verified` unless driver is approved and plate matches approved RC; `GET /rides/{id}/driver-verification` returns only the safe summary | [ ] | T12 | IDOR + leakage tests (no images, numbers, DOB, addresses) |
+| T13 | Ride creation gate and passenger verification summary (T13a–T13c) | [~] | T12 | Creation requires approval and a matching approved RC plate. Passenger access and response tests cover cross-ride requests and exclude raw images, document numbers, dates of birth, and addresses |
+| T13a | Add the passenger-only `GET /rides/{id}/driver-verification` summary | [x] | T11a | Active passengers on scheduled or started rides can see the declared vehicle model and a masked plate, with `verified: false` pending the approval integration. Missing and inaccessible rides return the same 404 |
+| T13b | Enforce the driver approval and approved RC plate match on ride creation | [ ] | T12d | `POST /rides` returns 403 `driver_not_verified` unless the caller is approved and the plate matches an approved RC. Store the approved vehicle linkage on new rides and resolve rollout for `POST /ride/create` |
+| T13c | Return approval-backed verification and validity dates to authorized passengers | [ ] | T13a, T13b | Only linked and currently approved vehicles receive the verified label. Responses contain only the label, vehicle model, masked plate, and available validity dates |
 | T14 | Notifications data model: typed rows, grouping of consecutive unread chat messages, ISO-8601 UTC timestamps, find and fix the cause of "57w ago" values, endpoints (list, read, read-all, unread-count) with `deep_link`; chat list includes route, departure time, role, ride status, unread count, counterpart name and `avatar_url` | [ ] | T04 | Tests; old malformed rows handled |
 | T15 | FCM audit: `device_tokens` table, upsert on register, prune unregistered tokens, remove on logout, credentials from env; document the APNs key upload for the new iOS app and pruning of tokens from `com.example.mride` | [ ] | T04 | Tests with a fake sender; docs note added |
 | T16 | Hardening: app-level rate limits (auth/OTP/documents), security headers, request size limits, graceful shutdown (drain WebSockets), authorisation sweep with IDOR tests, `Idempotency-Key` on create/join/leave, row lock around seat decrement | [ ] | T06, T13 | Concurrent-join test cannot overbook; IDOR tests pass |
@@ -83,6 +86,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T10a] GET and POST `/places/saved`, and GET, PUT, and DELETE `/places/saved/{id}`, manage the signed-in user's saved places. Each write takes a label, address, latitude, and longitude. PUT replaces all four values. The Flutter client can use these routes for saved addresses. Breaking? No.
 - [T11a] GET `/driver/status` returns the signed-in account's `data.status`. Accounts without a driver profile receive `not_started`. Breaking? No. Flutter can read it with the existing access token.
 - [T12a] Verification assessment is an internal backend package.
+- [T13a] GET `/rides/{id}/driver-verification` is available to active passengers on scheduled or started rides. Flutter can display the declared `vehicle_model` and `masked_plate` when present. Display a verified label only when `verified` is true. Breaking? No.
 
 ## T01a probe examples
 
@@ -276,14 +280,31 @@ curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/driver/statu
 
 Expect HTTP 200 with `data.status` set to `not_started` for an account without a driver profile. Migration 000005 runs on API startup. Confirm a fresh backup using the T01d command before rolling out against the droplet database.
 
+## T13a passenger verification summary example
+
+```sh
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  "${API_BASE_URL}/rides/${RIDE_ID}/driver-verification"
+```
+
+An active passenger on a scheduled or started ride receives HTTP 200. The summary reports `verified: false` pending approval integration. When the plate has a usable numeric suffix, `masked_plate` shows its last four digits, for example `****0123`. A missing ride or a ride unavailable to the caller returns 404 `ride_not_found`.
+
 ## Open questions / blockers
 <!-- Agent records blockers here with the exact question. -->
 
 - [T00] What repository-supported lint or vet command should be documented?
 - [T00] Is there a documented local startup command or Compose stack? The repository identifies `./cmd/server` and includes production Compose definitions.
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
+- [T13b] Once T12 approval records are available, may the existing `POST /ride/create` also return 403 `driver_not_verified` so the legacy path enforces the same gate as `POST /rides`?
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-07 — T13a — done
+
+- Added the passenger endpoint, its ride-scoped query and plate masking, auth routing, tests, and OpenAPI. The query selects only the ride's declared model and plate after checking an active passenger membership on that ride. The response contains the masked plate and the current unverified label.
+- The authenticated route fixture verifies the response allowlist, masked plate, and identical 404s for missing rides and rides the caller cannot access. The mask tests cover short, blank, and unusable plates.
+- Build, vet, and the full race-enabled suite passed with five existing test skips. OpenAPI YAML, the passenger response schema, and internal references validated.
+- T13b needs persisted approval, the approved RC plate, and a rollout decision for the installed clients' `POST /ride/create` path. T13c uses the resulting ride-to-vehicle linkage to add the verified label and validity dates.
 
 ### 2026-12-07 — T12a — done
 

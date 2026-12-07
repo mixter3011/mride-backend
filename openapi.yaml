@@ -410,6 +410,73 @@ paths:
           $ref: '#/components/responses/LegacyAuthFailure'
         '429':
           description: Too many connection attempts.
+  /rides/{id}/driver-verification:
+    get:
+      summary: Get the driver verification summary for a joined ride
+      description: >
+        The caller must have an active passenger membership on a scheduled or
+        started ride. The summary shows the vehicle declared for the ride and
+        reports verified as false while approval records are unavailable.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64, minimum: 1}
+      responses:
+        '200':
+          description: Ride driver verification summary.
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: object
+                    required: [verified]
+                    additionalProperties: false
+                    properties:
+                      verified: {type: boolean, example: false}
+                      vehicle_model:
+                        type: string
+                        description: Vehicle model declared for the ride, when present.
+                      masked_plate:
+                        type: string
+                        pattern: '^\*{4}[0-9]{4}$'
+                        description: Four mask characters and the plate's final four digits, when available.
+                        example: '****0123'
+        '400':
+          description: Invalid ride ID. The error code is `invalid_ride_id`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestPolicyError'
+        '401':
+          $ref: '#/components/responses/AuthFailure'
+        '404':
+          description: The ride is missing or unavailable to the caller. The error code is `ride_not_found`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestPolicyError'
+        '500':
+          description: Could not read the summary. The error code is `driver_verification_failed`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestPolicyError'
+        '503':
+          description: Authentication temporarily unavailable. The error code is `auth_unavailable`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestPolicyError'
   /driver/status:
     get:
       summary: Get the caller's driver verification status
