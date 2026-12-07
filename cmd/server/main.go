@@ -54,8 +54,10 @@ func main() {
 		log.Fatal(err)
 	}
 	var avatarUploads *services.AvatarUploads
+	var avatarPublisher *services.AvatarPublisher
 	if avatarStorage != nil {
 		avatarUploads = services.NewAvatarUploads(database, avatarStorage)
+		avatarPublisher = services.NewAvatarPublisher(database, avatarStorage, avatarURLs)
 	}
 
 	sqlDB, err := database.DB()
@@ -175,6 +177,7 @@ func main() {
 
 	recentEmail := middleware.RequireRecentEmailVerification(authSvc, reverifyPeriod)
 	protected := r.Group("/", middleware.AuthMiddleware(jwtSvc), recentEmail)
+	handlers.RegisterAvatarPublication(protected, avatarPublisher)
 	handlers.RegisterSavedPlaces(protected, services.NewSavedPlacesSvc(database))
 	{
 		protected.GET("/driver/status", handlers.NewDriverStatusHandler(services.NewDriverSvc(database)))
@@ -274,6 +277,25 @@ func main() {
 	}
 
 	lifecycleCtx, stopLifecycle := context.WithCancel(context.Background())
+	if avatarPublisher != nil {
+		go func() {
+			ticker := time.NewTicker(time.Minute)
+			defer ticker.Stop()
+			for lifecycleCtx.Err() == nil {
+				ctx, cancel := context.WithTimeout(lifecycleCtx, 30*time.Second)
+				err := avatarPublisher.CleanAvatarObjects(ctx)
+				cancel()
+				if err != nil && lifecycleCtx.Err() == nil {
+					log.Print("avatar cleanup sweep failed")
+				}
+				select {
+				case <-lifecycleCtx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
+	}
 	defer stopLifecycle()
 	lifecycleDone := make(chan struct{})
 	go func() {

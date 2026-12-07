@@ -14,6 +14,43 @@ x-request-policy:
     response:
       $ref: '#/components/responses/AuthRateLimited'
 paths:
+  /me/avatar/confirm:
+    post:
+      summary: Validate and publish an uploaded avatar
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [upload_id]
+              properties:
+                upload_id: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Avatar processed and linked to the profile. data.avatar_url is the CDN URL or null.
+        '400':
+          description: Invalid upload ID, size, or image.
+        '401':
+          $ref: '#/components/responses/AuthFailure'
+        '404':
+          description: Upload is missing, expired, or belongs to another account.
+        '503':
+          description: Avatar publication temporarily unavailable.
+  /me/avatar:
+    delete:
+      summary: Remove the caller's avatar
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Avatar removed from the profile and queued for object cleanup.
+        '401':
+          $ref: '#/components/responses/AuthFailure'
+        '503':
+          description: Avatar deletion temporarily unavailable.
   /me/avatar/upload-url:
     post:
       summary: Authorize a direct avatar upload

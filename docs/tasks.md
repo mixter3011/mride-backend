@@ -34,7 +34,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T07 | Upload-only avatars (T07a–T07d) | [~] | T04 | Authenticated upload after OTP verification, validated and processed images, deletion, avatar URLs in user payloads, optional ride gate |
 | T07a | Add reversible avatar metadata storage and return nullable CDN URLs in the profile endpoints | [x] | T04 | `/me` and `/auth/profile` return a nullable `avatar_url` and keep internal storage fields private |
 | T07b | Add presigned S3 uploads for verified accounts, with a per-user rate limit | [x] | T07a, T06d | Sign-up OTP verification and authenticated sessions are required before uploads. The mock rejects unauthorized, oversized (>2 MB), and unsupported upload requests (allowed formats are JPEG, PNG, and WebP) |
-| T07c | Confirm uploads, process images, replace older avatars, and implement `DELETE /me/avatar` | [ ] | T07b | Verify the object and its real format, strip EXIF, emit 256×256 WebP at `avatars/{user}/{timestamp}.webp`, delete raw uploads, and clean up replaced or removed objects |
+| T07c | Confirm uploads, process images, replace older avatars, and implement `DELETE /me/avatar` | [x] | T07b | Verify the object and its real format, strip metadata, emit 256×256 WebP at `avatars/{user}/{timestamp-key}.webp`, delete raw uploads, and clean up replaced or removed objects |
 | T07d | Return the CDN URL in remaining user payloads and add optional `AVATAR_REQUIRED` ride gate | [ ] | T07c | Chat lists, ride cards, passengers, and remaining user payloads include `avatar_url`. When enabled, missing photos return 403 `avatar_required` on join and create. The flag defaults to false |
 | T08 | ON HOLD: Google-based avatar sources (Workspace directory via service account, Google ID-token import, Gravatar). Waiting for the university to approve domain-wide delegation. Do not start. | [-] | T07 | — |
 | T09 | Nearby rides: `GET /rides/nearby` (PostGIS or bbox + haversine), radius/time window, ranking, `heading_deg`, `distance_m`, `is_live=false`, `my_role`, cap 30, ETag; empty list when none; never fabricate rides | [x] | T02 | Tests for radius, window, exclusion of cancelled/expired, own rides included |
@@ -103,6 +103,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T06d] POST `/auth/recovery/request` and POST `/auth/recovery/confirm` provide password recovery. When `REVERIFY_DAYS` is enabled, Flutter should direct a caller that receives HTTP 403 `email_verification_required` to the email OTP flow and retry after verification. The default is zero during client rollout.
 - [T07a] GET `/me` and GET `/auth/profile` add `data.avatar_url` as a CDN URL or `null`. Breaking? No. Flutter can display initials when the field is null.
 - [T07b] POST `/me/avatar/upload-url` accepts `content_type` and `size_bytes` after email verification. Flutter can POST the returned `fields` and file to `data.url` and retain `upload_id` for confirmation. Breaking? No.
+- [T07c] POST `/me/avatar/confirm` takes the `upload_id` and returns `data.avatar_url`. DELETE `/me/avatar` returns 204 and clears the avatar on the profile. Breaking? No.
 - [T09] GET `/rides/nearby` adds `window_hours`, `heading_deg`, `distance_m`, and `is_live=false`. The default window is 24 hours for other drivers' rides. The caller's upcoming rides stay first even outside that window. Results cap at 30, and empty results return `data: []`. Clients that send `If-None-Match` can reuse their stored result on HTTP 304.
 - [T10a] GET and POST `/places/saved`, and GET, PUT, and DELETE `/places/saved/{id}`, manage the signed-in user's saved places. Each write takes a label, address, latitude, and longitude. PUT replaces all four values. The Flutter client can use these routes for saved addresses. Breaking? No.
 - [T11a] GET `/driver/status` returns the signed-in account's `data.status`. Accounts without a driver profile receive `not_started`. Breaking? No. Flutter can read it with the existing access token.
@@ -313,6 +314,16 @@ Include the real file's MIME type and byte length in the request. Send the retur
 
 Set `AVATAR_S3_BUCKET`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY`. Before deploying migration 000009, confirm a fresh PostgreSQL backup using the T01d command. [Amazon S3 POST policy](https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-HTTPPOSTConstructPolicy.html)
 
+## T07c avatar confirmation and removal
+
+```sh
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+  --data-binary @avatar-confirm.json "${API_BASE_URL}/me/avatar/confirm"
+curl -i -X DELETE -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/me/avatar"
+```
+
+Supply the issued `upload_id` as JSON after the multipart upload succeeds. The API confirms the reported size and type, decodes the actual image, and re-encodes a center-cropped 256×256 WebP. The cleanup worker retries temporary deletion failures and waits for the form to expire before deleting a confirmed staging object. Confirm a fresh backup using the T01d command before applying migration 000010.
+
 ## T09 nearby search and revalidation
 
 ```sh
@@ -393,6 +404,13 @@ The join returns HTTP 200 after the seat is reserved. Competing requests for the
 - [T14d] Which screen showed "57w ago", and what timestamp value did the affected response contain? A redacted response containing just the timestamp and field name is sufficient for triage.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-07 — T07c — done
+
+- Added owned avatar confirmation, metadata-free WebP processing, profile removal, and a durable queue for staged and replaced object cleanup. Confirm retries reuse the same final key. Raw staging objects are eligible for deletion after the signed form expires.
+- Updated migrations, publication services, transport and cleanup-worker wiring, authenticated fixture tests, OpenAPI, and task notes. The fixture tests cross-account access, invalid bytes, 256×256 WebP output, repeated confirmation, deletion, and staged-object cleanup.
+- Build, vet, focused tests, and the full race-enabled Go suite passed with five existing skips.
+- The pinned WebP encoder and decoder run in Go without a native image-processing binary. CDN cache expiry still applies to previously served URLs. A final object written immediately before a database failure can remain unreferenced if the upload is never retried.
 
 ### 2026-12-07 — T07b — done
 

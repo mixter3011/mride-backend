@@ -8,6 +8,7 @@ import (
 	"mride-backend/internal/utils"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 func NewAvatarUploadHandler(avatars *services.AvatarUploads) gin.HandlerFunc {
@@ -39,6 +40,45 @@ func NewAvatarUploadHandler(avatars *services.AvatarUploads) gin.HandlerFunc {
 			utils.SuccJSON(c, "Avatar upload authorized", authorization)
 		}
 	}
+}
+
+func RegisterAvatarPublication(protected *gin.RouterGroup, publisher *services.AvatarPublisher) {
+	protected.POST("/me/avatar/confirm", func(c *gin.Context) {
+		var input struct {
+			UploadID string `json:"upload_id"`
+		}
+		if c.ShouldBindJSON(&input) != nil {
+			avatarUploadError(c, http.StatusBadRequest, "invalid_avatar_upload", "Provide an upload ID")
+			return
+		}
+		uploadID, err := uuid.Parse(input.UploadID)
+		if err != nil {
+			avatarUploadError(c, http.StatusBadRequest, "invalid_avatar_upload", "Provide a valid upload ID")
+			return
+		}
+		if publisher == nil {
+			avatarUploadError(c, http.StatusServiceUnavailable, "avatar_upload_unavailable", "Avatar uploads are temporarily unavailable")
+			return
+		}
+		url, err := publisher.Confirm(c.Request.Context(), c.GetInt("user_id"), uploadID)
+		switch {
+		case errors.Is(err, services.ErrAvatarUploadMissing):
+			avatarUploadError(c, http.StatusNotFound, "avatar_upload_not_found", "Upload not found")
+		case errors.Is(err, services.ErrInvalidAvatarObject):
+			avatarUploadError(c, http.StatusBadRequest, "invalid_avatar_upload", err.Error())
+		case err != nil:
+			avatarUploadError(c, http.StatusServiceUnavailable, "avatar_upload_unavailable", "Could not publish the avatar")
+		default:
+			utils.SuccJSON(c, "Avatar uploaded successfully", gin.H{"avatar_url": url})
+		}
+	})
+	protected.DELETE("/me/avatar", func(c *gin.Context) {
+		if publisher == nil || publisher.Delete(c.Request.Context(), c.GetInt("user_id")) != nil {
+			avatarUploadError(c, http.StatusServiceUnavailable, "avatar_upload_unavailable", "Could not remove the avatar")
+			return
+		}
+		c.Status(http.StatusNoContent)
+	})
 }
 
 func avatarUploadError(c *gin.Context, status int, code, message string) {

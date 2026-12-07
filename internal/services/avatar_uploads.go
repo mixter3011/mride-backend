@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	maxAvatarBytes = 2 * 1024 * 1024
-	avatarUpload   = "avatar"
-	uploadTTL      = 5 * time.Minute
+	maxAvatarBytes     = 2 * 1024 * 1024
+	avatarUpload       = "avatar"
+	uploadTTL          = 5 * time.Minute
+	avatarUploadWindow = 15 * time.Minute
 )
 
 var (
@@ -67,7 +68,7 @@ func (a *AvatarUploads) Authorize(ctx context.Context, userID int, contentType s
 		now := a.db.NowFunc().UTC()
 		var issued int64
 		if err := tx.Model(&models.UploadIntent{}).
-			Where("user_id = ? AND kind = ? AND created_at > ?", userID, avatarUpload, now.Add(-15*time.Minute)).Count(&issued).Error; err != nil {
+			Where("user_id = ? AND kind = ? AND created_at > ?", userID, avatarUpload, now.Add(-avatarUploadWindow)).Count(&issued).Error; err != nil {
 			return err
 		}
 		if issued >= 5 {
