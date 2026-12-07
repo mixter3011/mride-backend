@@ -65,7 +65,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T14d | Enrich chat lists and trace the reported "57w ago" display using an affected payload | [ ] | T14a, T07a | Chat list includes route, departure time, role, ride status, unread count, counterpart name, and `avatar_url`. Verify the relative age against the source timestamp and client parsing |
 | T15 | FCM device registration, token cleanup, and setup audit (T15a–T15d) | [~] | T04 | Focused registration and fake-sender tests plus setup documentation |
 | T15a | Make registration atomic on the existing `device_tokens` table | [x] | T04 | Tests cover a competing insert, repeat registration, reactivation, and account reassignment |
-| T15b | Prune tokens that FCM reports as unregistered | [ ] | T15a | Fake sender tests cover unregistered, retryable, and payload failures. An in-flight send cannot disable a newer registration |
+| T15b | Prune tokens that FCM reports as unregistered | [x] | T15a | Fake sender tests cover unregistered, retryable, and payload failures. An in-flight send cannot disable a newer registration |
 | T15c | Remove the applicable push registrations on logout | [ ] | T15a | A single-device logout preserves the user's other devices. Logout-all deactivates the caller's devices |
 | T15d | Audit environment credentials and document the iOS APNs and legacy-token rollout | [ ] | T15b | Document the APNs key upload for `com.mriirs.mride` in `mridefront` and how to retire tokens from `com.example.mride` based on reliable evidence |
 | T16 | Backend hardening (T16a–T16e) | [~] | T06, T13 | Concurrent joins cannot overbook and authorization tests prevent cross-account access |
@@ -114,6 +114,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T13a] GET `/rides/{id}/driver-verification` is available to active passengers on scheduled or started rides. Flutter can display the declared `vehicle_model` and `masked_plate` when present. Display a verified label only when `verified` is true. Breaking? No.
 - [T14a] GET `/notifications` returns UTC `created_at` and `updated_at`. Flutter can suppress relative age when the optional `timestamp_unknown` flag is true. Breaking? No.
 - [T15a] POST `/push/register` now handles overlapping requests atomically. Flutter can repeat registration with its current token and platform. Breaking? No.
+- [T15b] Push delivery deactivates a registration when FCM reports it is unregistered. A fresh registration can be sent through the existing route.
 - [T16a] POST `/ride/{id}/join` grants a contested seat to only one passenger. The other caller receives the existing HTTP 400 `no available seats` response. A duplicate active membership receives HTTP 400 `you have already joined this ride`. Breaking? No.
 - [T17a] Deployment environment reference updated for backend operators.
 - [T17b] Production Compose supplies the API database URL as `DB_URL`. Deployments can set an explicit override in their environment.
@@ -434,6 +435,11 @@ The join returns HTTP 200 after the seat is reserved. Competing requests for the
 - [T14d] Which screen showed "57w ago", and what timestamp value did the affected response contain? A redacted response containing just the timestamp and field name is sufficient for triage.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-07 — T15b — done
+
+- FCM pruning now applies only to explicit unregistered responses and checks that the account and registration timestamp still match the send snapshot. Payload failures stay active. Push failure logs keep a reason code instead of raw upstream text. [Firebase error codes](https://firebase.google.com/docs/cloud-messaging/error-codes)
+- The focused fixture exercises real SDK error classification through a fake transport, re-registration during delivery, and a failed send.
 
 ### 2026-12-07 — T10d — done
 

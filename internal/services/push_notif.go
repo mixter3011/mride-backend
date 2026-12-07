@@ -18,9 +18,13 @@ import (
 
 type PushNotificationSvc struct {
 	db              *gorm.DB
-	fcmClient       *messaging.Client
+	fcmClient       pushMessageSender
 	webSocketSvc    WebSocketInterface
 	notificationSvc *NotificationSvc
+}
+
+type pushMessageSender interface {
+	Send(context.Context, *messaging.Message) (string, error)
 }
 
 type DeviceToken struct {
@@ -157,7 +161,7 @@ func (p *PushNotificationSvc) SendPushNotification(userID uint, notification *mo
 	}
 
 	var notificationData map[string]interface{}
-	if err := json.Unmarshal(notification.Data, &notificationData); err != nil {
+	if err := json.Unmarshal(notification.Data, &notificationData); err != nil || notificationData == nil {
 		notificationData = make(map[string]interface{})
 	}
 
@@ -223,13 +227,22 @@ func (p *PushNotificationSvc) sendToDevice(deviceToken DeviceToken, notification
 
 	if err != nil {
 		logEntry.Status = "failed"
-		logEntry.ErrorMessage = err.Error()
-		log.Printf("Failed to send push notification to device %d: %v", deviceToken.ID, err)
+		logEntry.ErrorMessage = "send_failed"
 
-		if messaging.IsRegistrationTokenNotRegistered(err) || messaging.IsInvalidArgument(err) {
-			p.db.Model(&deviceToken).Update("is_active", false)
-			log.Printf("Deactivated invalid device token %d", deviceToken.ID)
+		switch {
+		case messaging.IsUnregistered(err):
+			logEntry.ErrorMessage = "unregistered"
+			result := p.db.Model(&DeviceToken{}).
+				Where("id = ? AND user_id = ? AND last_used = ? AND is_active = ?",
+					deviceToken.ID, deviceToken.UserID, deviceToken.LastUsed, true).
+				Update("is_active", false)
+			if result.Error != nil {
+				log.Printf("Failed to deactivate unregistered push device %d", deviceToken.ID)
+			}
+		case messaging.IsInvalidArgument(err):
+			logEntry.ErrorMessage = "invalid_argument"
 		}
+		log.Printf("Push delivery to device %d failed (%s)", deviceToken.ID, logEntry.ErrorMessage)
 	} else {
 		logEntry.Status = "sent"
 		log.Printf("Push notification sent successfully to device %d, message ID: %s", deviceToken.ID, messageID)
