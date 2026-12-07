@@ -63,11 +63,11 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T14b | Add typed notification metadata and `deep_link` to the existing notification API | [ ] | T14a | List, read, read-all, and unread-count retain caller scope. Tests cover typed payloads and malformed legacy data |
 | T14c | Group consecutive unread chat notifications | [ ] | T14b | Tests cover boundaries across conversations, read rows, and other event types, plus consistent read counts |
 | T14d | Enrich chat lists and trace the reported "57w ago" display using an affected payload | [ ] | T14a, T07a | Chat list includes route, departure time, role, ride status, unread count, counterpart name, and `avatar_url`. Verify the relative age against the source timestamp and client parsing |
-| T15 | FCM device registration, token cleanup, and setup audit (T15a–T15d) | [~] | T04 | Focused registration and fake-sender tests plus setup documentation |
+| T15 | FCM device registration, token cleanup, and setup audit (T15a–T15d) | [x] | T04 | Focused registration and fake-sender tests plus setup documentation |
 | T15a | Make registration atomic on the existing `device_tokens` table | [x] | T04 | Tests cover a competing insert, repeat registration, reactivation, and account reassignment |
 | T15b | Prune tokens that FCM reports as unregistered | [x] | T15a | Fake sender tests cover unregistered, retryable, and payload failures. An in-flight send cannot disable a newer registration |
 | T15c | Remove the applicable push registrations on logout | [x] | T15a | A single-device logout preserves the user's other devices. Logout-all deactivates the caller's devices |
-| T15d | Audit environment credentials and document the iOS APNs and legacy-token rollout | [ ] | T15b | Document the APNs key upload for `com.mriirs.mride` in `mridefront` and how to retire tokens from `com.example.mride` based on reliable evidence |
+| T15d | Audit environment credentials and document the iOS APNs and legacy-token rollout | [x] | T15b | Document the APNs key upload for `com.mriirs.mride` in `mridefront` and how to retire tokens from `com.example.mride` based on reliable evidence |
 | T16 | Backend hardening (T16a–T16e) | [~] | T06, T13 | Concurrent joins cannot overbook and authorization tests prevent cross-account access |
 | T16a | Serialize ride seat reservations with a PostgreSQL row lock | [x] | T05 | Concurrent join tests cover the last seat and duplicate memberships |
 | T16b | Audit route authorization | [ ] | T13 | Add cross-account access tests for routes that read or mutate resources by ID |
@@ -116,6 +116,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T15a] POST `/push/register` now handles overlapping requests atomically. Flutter can repeat registration with its current token and platform. Breaking? No.
 - [T15b] Push delivery deactivates a registration when FCM reports it is unregistered. A fresh registration can be sent through the existing route.
 - [T15c] POST `/push/register` associates a device with the current session. POST `/auth/logout` deactivates that session's registrations. POST `/auth/logout-all` deactivates all of the account's registrations, including legacy rows. Breaking? No.
+- [T15d] Push deployment must provide Firebase credentials through `FIREBASE_CREDENTIALS` or `FIREBASE_CREDENTIALS_FILE`; set `FIREBASE_PROJECT_ID=mridefront` to enforce the expected project.
 - [T16a] POST `/ride/{id}/join` grants a contested seat to only one passenger. The other caller receives the existing HTTP 400 `no available seats` response. A duplicate active membership receives HTTP 400 `you have already joined this ride`. Breaking? No.
 - [T17a] Deployment environment reference updated for backend operators.
 - [T17b] Production Compose supplies the API database URL as `DB_URL`. Deployments can set an explicit override in their environment.
@@ -417,6 +418,12 @@ curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application
 
 Use a private test request file with the device's `token` and `platform` (`ios`, `android`, or `web`). Registration returns HTTP 200 on a push-enabled API and associates the token with the signed-in account.
 
+## T15d Firebase and APNs rollout
+
+1. In Firebase project `mridefront`, select the iOS app with bundle ID `com.mriirs.mride` in **Project settings → Cloud Messaging**. Upload the Apple APNs authentication key for the applicable development or production environment and supply the Apple key and team IDs. Test receipt on a device running the corresponding build. [Firebase APNs setup](https://firebase.google.com/docs/cloud-messaging/ios/get-started)
+2. Configure the API with `FIREBASE_CREDENTIALS` or a mounted credential file referenced by `FIREBASE_CREDENTIALS_FILE`. Set `FIREBASE_PROJECT_ID=mridefront`. The API uses the configured Firebase service account and disables push if its credentials are unavailable or from the wrong project.
+3. Have the installed `com.mriirs.mride` build register its current FCM token with POST `/push/register`. The database's older registrations store platform but do not identify the bundle. Retire a known `com.example.mride` registration through authenticated unregistration or after FCM explicitly reports it unregistered. Preserve other iOS tokens during the transition. [Firebase registration management](https://firebase.google.com/docs/cloud-messaging/manage-tokens)
+
 ## T16a ride join example
 
 ```sh
@@ -436,6 +443,11 @@ The join returns HTTP 200 after the seat is reserved. Competing requests for the
 - [T14d] Which screen showed "57w ago", and what timestamp value did the affected response contain? A redacted response containing just the timestamp and field name is sufficient for triage.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-07 — T15d — done
+
+- Removed the implicit Firebase credential file fallback and validate the configured project against the service account. Tests use synthetic credentials to verify source precedence and project checks.
+- Added APNs setup and legacy-token rollout instructions. A real-device push check requires the operator's Firebase configuration.
 
 ### 2026-12-07 — T15c — done
 

@@ -25,6 +25,17 @@ func (t fixtureFCMTransport) RoundTrip(req *http.Request) (*http.Response, error
 
 type fixtureFCMSender func(context.Context, *messaging.Message) (string, error)
 
+func TestFirebaseServiceAccountProject(t *testing.T) {
+	const fixture = `{"type":"service_account","project_id":"fixture"}`
+	project, err := firebaseServiceAccountProject(fixture, "")
+	require.NoError(t, err)
+	require.Equal(t, "fixture", project)
+	_, err = firebaseServiceAccountProject(fixture, "another-project")
+	require.Error(t, err)
+	_, err = firebaseServiceAccountProject(`{"type":"external_account","project_id":"fixture"}`, "fixture")
+	require.Error(t, err)
+}
+
 func (s fixtureFCMSender) Send(ctx context.Context, msg *messaging.Message) (string, error) {
 	return s(ctx, msg)
 }

@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -82,21 +83,25 @@ func (NotificationPreference) TableName() string {
 	return "notification_preferences"
 }
 
-func NewPushNotificationSvc(db *gorm.DB, firebaseCredentials string, webSocketSvc WebSocketInterface, notificationSvc *NotificationSvc) (*PushNotificationSvc, error) {
+func NewPushNotificationSvc(db *gorm.DB, firebaseCredentials, project string, webSocketSvc WebSocketInterface, notificationSvc *NotificationSvc) (*PushNotificationSvc, error) {
+	project, err := firebaseServiceAccountProject(firebaseCredentials, project)
+	if err != nil {
+		return nil, err
+	}
 
 	if err := db.AutoMigrate(&DeviceToken{}, &PushNotificationLog{}, &NotificationPreference{}); err != nil {
 		return nil, fmt.Errorf("failed to migrate push notification tables: %w", err)
 	}
 
 	opt := option.WithCredentialsJSON([]byte(firebaseCredentials))
-	app, err := firebase.NewApp(context.Background(), nil, opt)
+	app, err := firebase.NewApp(context.Background(), &firebase.Config{ProjectID: project}, opt)
 	if err != nil {
-		return nil, fmt.Errorf("failed to initialize Firebase app: %w", err)
+		return nil, errors.New("failed to initialize Firebase app")
 	}
 
 	fcmClient, err := app.Messaging(context.Background())
 	if err != nil {
-		return nil, fmt.Errorf("failed to initialize FCM client: %w", err)
+		return nil, errors.New("failed to initialize FCM client")
 	}
 
 	log.Println("Push notification service initialized successfully")
@@ -107,6 +112,20 @@ func NewPushNotificationSvc(db *gorm.DB, firebaseCredentials string, webSocketSv
 		webSocketSvc:    webSocketSvc,
 		notificationSvc: notificationSvc,
 	}, nil
+}
+
+func firebaseServiceAccountProject(credentials, expected string) (string, error) {
+	var account struct {
+		Type    string `json:"type"`
+		Project string `json:"project_id"`
+	}
+	if json.Unmarshal([]byte(credentials), &account) != nil || account.Type != "service_account" || account.Project == "" {
+		return "", errors.New("Firebase service-account credentials must be configured")
+	}
+	if expected != "" && account.Project != expected {
+		return "", errors.New("Firebase credentials do not match FIREBASE_PROJECT_ID")
+	}
+	return account.Project, nil
 }
 
 func (p *PushNotificationSvc) RegisterDeviceToken(userID uint, token, platform string) error {

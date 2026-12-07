@@ -1,10 +1,26 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestFirebaseCredentialsComeFromEnvironment(t *testing.T) {
+	t.Setenv("FIREBASE_CREDENTIALS", "")
+	t.Setenv("FIREBASE_CREDENTIALS_FILE", "")
+	require.Empty(t, loadFirebaseCredentials())
+	path := filepath.Join(t.TempDir(), "fixture.json")
+	const file = `{"type":"service_account","project_id":"fixture-file"}`
+	require.NoError(t, os.WriteFile(path, []byte(file), 0600))
+	t.Setenv("FIREBASE_CREDENTIALS_FILE", path)
+	require.Equal(t, file, loadFirebaseCredentials())
+	const inline = `{"type":"service_account","project_id":"fixture-inline"}`
+	t.Setenv("FIREBASE_CREDENTIALS", inline)
+	require.Equal(t, inline, loadFirebaseCredentials())
+}
 
 func TestValidateJWTSecret(t *testing.T) {
 	for _, key := range []string{"", "  ", "default-secret", " default-secret "} {

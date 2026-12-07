@@ -88,6 +88,7 @@ func main() {
 	pushNotificationSvc, err := services.NewPushNotificationSvc(
 		database,
 		cfg.FirebaseCredentials,
+		cfg.FirebaseProjectID,
 		webSocketSvc,
 		notificationSvc,
 	)

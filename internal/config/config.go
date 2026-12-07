@@ -2,7 +2,6 @@ package config
 
 import (
 	"errors"
-	"fmt"
 	"log"
 	"os"
 	"strconv"
@@ -63,7 +62,7 @@ func Load() *Config {
 		TwilioPhone:         getEnv("TWILIO_PHONE", ""),
 		ResendAPIKey:        getEnv("RESEND_API_KEY", ""),
 		FirebaseCredentials: loadFirebaseCredentials(),
-		FirebaseProjectID:   getEnv("FIREBASE_PROJECT_ID", "mride-51861"),
+		FirebaseProjectID:   strings.TrimSpace(os.Getenv("FIREBASE_PROJECT_ID")),
 		TrustedProxyIPs:     os.Getenv("TRUSTED_PROXY_IPS"),
 		CORSAllowedOrigins:  os.Getenv("CORS_ALLOWED_ORIGINS"),
 		Environment:         os.Getenv("ENV"),
@@ -101,24 +100,12 @@ func loadFirebaseCredentials() string {
 	if credFile := os.Getenv("FIREBASE_CREDENTIALS_FILE"); credFile != "" {
 		data, err := os.ReadFile(credFile)
 		if err != nil {
-			fmt.Printf("Warning: Failed to read Firebase credentials file %s: %v\n", credFile, err)
+			log.Print("Configured Firebase credential file could not be read")
 			return ""
 		}
 		return string(data)
 	}
 
-	defaultPath := "./mride-51861-firebase-adminsdk-fbsvc-08c24a73d0.json"
-	if _, err := os.Stat(defaultPath); err == nil {
-		data, err := os.ReadFile(defaultPath)
-		if err != nil {
-			fmt.Printf("Warning: Failed to read default Firebase credentials file: %v\n", err)
-			return ""
-		}
-		log.Println("✓ Loaded Firebase credentials from default location")
-		return string(data)
-	}
-
-	log.Println("Warning: No Firebase credentials found. Push notifications will be disabled.")
 	return ""
 }
 
