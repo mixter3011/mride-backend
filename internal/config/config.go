@@ -29,6 +29,10 @@ type Config struct {
 	TestEmailAllowlist  string
 	AvatarCDNBaseURL    string
 	ReverifyDays        string
+	AvatarS3Bucket      string
+	AWSRegion           string
+	AWSAccessKeyID      string
+	AWSSecretAccessKey  string
 }
 
 func (c *Config) ReverificationPeriod() (time.Duration, error) {
@@ -64,6 +68,10 @@ func Load() *Config {
 		TestEmailAllowlist:  os.Getenv("TEST_EMAIL_ALLOWLIST"),
 		AvatarCDNBaseURL:    os.Getenv("AVATAR_CDN_BASE_URL"),
 		ReverifyDays:        os.Getenv("REVERIFY_DAYS"),
+		AvatarS3Bucket:      os.Getenv("AVATAR_S3_BUCKET"),
+		AWSRegion:           os.Getenv("AWS_REGION"),
+		AWSAccessKeyID:      os.Getenv("AWS_ACCESS_KEY_ID"),
+		AWSSecretAccessKey:  os.Getenv("AWS_SECRET_ACCESS_KEY"),
 	}
 }
 

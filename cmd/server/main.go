@@ -49,6 +49,14 @@ func main() {
 	if err != nil {
 		log.Fatal("Failed to connect to database:", err)
 	}
+	avatarStorage, err := services.NewS3Uploads(cfg.AWSRegion, cfg.AvatarS3Bucket, cfg.AWSAccessKeyID, cfg.AWSSecretAccessKey)
+	if err != nil {
+		log.Fatal(err)
+	}
+	var avatarUploads *services.AvatarUploads
+	if avatarStorage != nil {
+		avatarUploads = services.NewAvatarUploads(database, avatarStorage)
+	}
 
 	sqlDB, err := database.DB()
 	if err != nil {
@@ -178,6 +186,7 @@ func main() {
 		protected.POST("/auth/verify-email-otp", otpHandler.VerifyEmailOTP)
 		protected.GET("/auth/profile", authHandler.GetProfile)
 		protected.GET("/me", authHandler.GetProfile)
+		protected.POST("/me/avatar/upload-url", handlers.NewAvatarUploadHandler(avatarUploads))
 
 		protected.PUT("/update/profile", authHandler.UpdateProfile)
 		protected.PUT("/update/password", authHandler.UpdatePassword)

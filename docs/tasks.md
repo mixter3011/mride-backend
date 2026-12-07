@@ -33,7 +33,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T06d | Persist `last_verified_at`, enforce `REVERIFY_DAYS`, and apply the policy to password recovery | [x] | T06b, T06c | Tests cover re-verification and eligible recovery addresses. Password recovery has a documented request and confirmation contract |
 | T07 | Upload-only avatars (T07a–T07d) | [~] | T04 | Authenticated upload after OTP verification, validated and processed images, deletion, avatar URLs in user payloads, optional ride gate |
 | T07a | Add reversible avatar metadata storage and return nullable CDN URLs in the profile endpoints | [x] | T04 | `/me` and `/auth/profile` return a nullable `avatar_url` and keep internal storage fields private |
-| T07b | Add presigned S3 uploads for verified accounts, with a per-user rate limit | [ ] | T07a, T06d | Sign-up OTP verification and authenticated sessions are required before uploads. The mock rejects unauthorized, oversized (>2 MB), and unsupported upload requests (allowed formats are JPEG, PNG, and WebP) |
+| T07b | Add presigned S3 uploads for verified accounts, with a per-user rate limit | [x] | T07a, T06d | Sign-up OTP verification and authenticated sessions are required before uploads. The mock rejects unauthorized, oversized (>2 MB), and unsupported upload requests (allowed formats are JPEG, PNG, and WebP) |
 | T07c | Confirm uploads, process images, replace older avatars, and implement `DELETE /me/avatar` | [ ] | T07b | Verify the object and its real format, strip EXIF, emit 256×256 WebP at `avatars/{user}/{timestamp}.webp`, delete raw uploads, and clean up replaced or removed objects |
 | T07d | Return the CDN URL in remaining user payloads and add optional `AVATAR_REQUIRED` ride gate | [ ] | T07c | Chat lists, ride cards, passengers, and remaining user payloads include `avatar_url`. When enabled, missing photos return 403 `avatar_required` on join and create. The flag defaults to false |
 | T08 | ON HOLD: Google-based avatar sources (Workspace directory via service account, Google ID-token import, Gravatar). Waiting for the university to approve domain-wide delegation. Do not start. | [-] | T07 | — |
@@ -102,6 +102,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T06c] Email, phone, and phone-change OTPs are account-bound, expire after ten minutes, and allow five failed attempts per code. Send routes can return HTTP 429 with `code=otp_rate_limited`. Users with an in-flight code issued before the migration need to request a fresh code. Request field names and successful responses stay compatible.
 - [T06d] POST `/auth/recovery/request` and POST `/auth/recovery/confirm` provide password recovery. When `REVERIFY_DAYS` is enabled, Flutter should direct a caller that receives HTTP 403 `email_verification_required` to the email OTP flow and retry after verification. The default is zero during client rollout.
 - [T07a] GET `/me` and GET `/auth/profile` add `data.avatar_url` as a CDN URL or `null`. Breaking? No. Flutter can display initials when the field is null.
+- [T07b] POST `/me/avatar/upload-url` accepts `content_type` and `size_bytes` after email verification. Flutter can POST the returned `fields` and file to `data.url` and retain `upload_id` for confirmation. Breaking? No.
 - [T09] GET `/rides/nearby` adds `window_hours`, `heading_deg`, `distance_m`, and `is_live=false`. The default window is 24 hours for other drivers' rides. The caller's upcoming rides stay first even outside that window. Results cap at 30, and empty results return `data: []`. Clients that send `If-None-Match` can reuse their stored result on HTTP 304.
 - [T10a] GET and POST `/places/saved`, and GET, PUT, and DELETE `/places/saved/{id}`, manage the signed-in user's saved places. Each write takes a label, address, latitude, and longitude. PUT replaces all four values. The Flutter client can use these routes for saved addresses. Breaking? No.
 - [T11a] GET `/driver/status` returns the signed-in account's `data.status`. Accounts without a driver profile receive `not_started`. Breaking? No. Flutter can read it with the existing access token.
@@ -301,6 +302,17 @@ curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/auth/profile
 
 Set optional `AVATAR_CDN_BASE_URL` to the HTTPS CloudFront base for published avatar objects. An unset CDN base or an account without a published avatar returns `data.avatar_url: null`. Migration 000003 runs at API startup. Before rolling out against the droplet database, confirm a fresh backup using the T01d command.
 
+## T07b avatar upload authorization
+
+```sh
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+  --data-binary @avatar-upload.json "${API_BASE_URL}/me/avatar/upload-url"
+```
+
+Include the real file's MIME type and byte length in the request. Send the returned key and all other form fields unchanged as multipart fields, followed by the file. The signed form expires in five minutes and binds the exact object key, type, and declared size. Each account can request at most five forms per 15 minutes. Keep the staging prefix private and configure the CDN to serve published keys only.
+
+Set `AVATAR_S3_BUCKET`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY`. Before deploying migration 000009, confirm a fresh PostgreSQL backup using the T01d command. [Amazon S3 POST policy](https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-HTTPPOSTConstructPolicy.html)
+
 ## T09 nearby search and revalidation
 
 ```sh
@@ -381,6 +393,13 @@ The join returns HTTP 200 after the seat is reserved. Competing requests for the
 - [T14d] Which screen showed "57w ago", and what timestamp value did the affected response contain? A redacted response containing just the timestamp and field name is sufficient for triage.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-07 — T07b — done
+
+- Added migration 000009 for upload intents, an authenticated avatar route, per-user issuance limits, and the S3 POST signer. The account must have verified the current email. The uploaded object goes to a private staging prefix.
+- Route fixtures use a mock signer and cover authorization, ownership, size, media type, and rate limits. A separate offline SDK test checks the signed form. The SDK requires a Go 1.24 module version, which matches the existing Docker and CI toolchains.
+- Build, vet, OpenAPI reference validation, and the full race-enabled suite passed with five existing skips.
+- T07c owns content validation, publication, and cleanup. Live bucket configuration and upload acceptance require deployment verification.
 
 ### 2026-12-07 — T06d — done
 

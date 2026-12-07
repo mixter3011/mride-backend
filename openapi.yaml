@@ -14,6 +14,50 @@ x-request-policy:
     response:
       $ref: '#/components/responses/AuthRateLimited'
 paths:
+  /me/avatar/upload-url:
+    post:
+      summary: Authorize a direct avatar upload
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content_type, size_bytes]
+              properties:
+                content_type: {type: string, enum: [image/jpeg, image/png, image/webp]}
+                size_bytes: {type: integer, minimum: 1, maximum: 2097152}
+      responses:
+        '200':
+          description: Short-lived S3 multipart form authorization. Submit all fields before the file.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: {type: string}
+                  data:
+                    type: object
+                    required: [upload_id, url, fields, expires_at]
+                    properties:
+                      upload_id: {type: string, format: uuid}
+                      url: {type: string, format: uri}
+                      fields:
+                        type: object
+                        additionalProperties: {type: string}
+                      expires_at: {type: string, format: date-time}
+        '400':
+          description: Unsupported media type or invalid upload size.
+        '401':
+          $ref: '#/components/responses/AuthFailure'
+        '403':
+          description: Verify the account's email first.
+        '429':
+          description: Avatar upload issuance limit reached.
+        '503':
+          description: Upload authorization temporarily unavailable.
   /ride/{id}/join:
     post:
       summary: Reserve a seat on a ride
