@@ -187,6 +187,15 @@ func (a *AuthSvc) revokeSessions(ctx context.Context, userID int, sessionID stri
 		if err := families.Update("revoked_at", time.Now().UTC()).Error; err != nil {
 			return err
 		}
+		if a.deviceLogout && (all || sessionID != "") {
+			devices := tx.Model(&DeviceToken{}).Where("user_id = ? AND is_active = ?", userID, true)
+			if !all {
+				devices = devices.Where("auth_session_id = ?", sessionID)
+			}
+			if err := devices.Update("is_active", false).Error; err != nil {
+				return err
+			}
+		}
 		if all || sessionID == "" {
 			return clearLegacyRefresh(tx, user.ID)
 		}

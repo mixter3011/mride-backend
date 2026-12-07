@@ -216,7 +216,7 @@ paths:
   /push/register:
     post:
       summary: Register or refresh a push device token
-      description: Available when push delivery is configured. Registration associates the token with the signed-in account and reactivates it if needed.
+      description: Available when push delivery is configured. Registration associates the token with the signed-in account and current session and reactivates it if needed.
       security:
         - bearerAuth: []
       requestBody:

@@ -110,6 +110,35 @@ func NewPushNotificationSvc(db *gorm.DB, firebaseCredentials string, webSocketSv
 }
 
 func (p *PushNotificationSvc) RegisterDeviceToken(userID uint, token, platform string) error {
+	return registerPushToken(p.db, userID, token, platform)
+}
+
+func (p *PushNotificationSvc) RegisterDeviceTokenForSession(ctx context.Context, userID uint, sessionID, token, platform string) error {
+	return p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var user models.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&user, userID).Error; err != nil {
+			return err
+		}
+		if sessionID != "" {
+			var family models.AuthRefreshFamily
+			if err := tx.Select("id").Where("id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ?", sessionID, userID, time.Now().UTC()).
+				Take(&family).Error; err != nil {
+				return err
+			}
+		}
+		if err := registerPushToken(tx, userID, token, platform); err != nil {
+			return err
+		}
+		var binding *string
+		if sessionID != "" {
+			binding = &sessionID
+		}
+		return tx.Model(&DeviceToken{}).Where("user_id = ? AND token = ?", userID, token).
+			UpdateColumn("auth_session_id", binding).Error
+	})
+}
+
+func registerPushToken(db *gorm.DB, userID uint, token, platform string) error {
 	now := time.Now().UTC()
 	device := DeviceToken{
 		UserID:    userID,
@@ -120,7 +149,7 @@ func (p *PushNotificationSvc) RegisterDeviceToken(userID uint, token, platform s
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	return p.db.Clauses(clause.OnConflict{
+	return db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "token"}},
 		DoUpdates: clause.AssignmentColumns([]string{"user_id", "platform", "is_active", "last_used", "updated_at"}),
 	}).Create(&device).Error

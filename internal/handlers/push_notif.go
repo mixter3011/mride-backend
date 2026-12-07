@@ -36,7 +36,7 @@ func (h *PushNotificationHandler) RegisterDeviceToken(c *gin.Context) {
 		return
 	}
 
-	err := h.pushNotificationSvc.RegisterDeviceToken(uint(userID.(int)), req.Token, req.Platform)
+	err := h.pushNotificationSvc.RegisterDeviceTokenForSession(c.Request.Context(), uint(userID.(int)), c.GetString("session_id"), req.Token, req.Platform)
 	if err != nil {
 		utils.ErrJSON(c, http.StatusInternalServerError, "Failed to register device token")
 		return

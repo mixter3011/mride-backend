@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"mride-backend/internal/models"
 	"time"
 )
@@ -42,6 +43,7 @@ type WebSocketInterface interface {
 
 type PushNotificationInterface interface {
 	RegisterDeviceToken(userID uint, token, platform string) error
+	RegisterDeviceTokenForSession(context.Context, uint, string, string, string) error
 	UnregisterDeviceToken(userID uint, token string) error
 	GetUserDeviceTokens(userID uint) ([]DeviceToken, error)
 	SendPushNotification(userID uint, notification *models.Notification) error

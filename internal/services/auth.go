@@ -24,8 +24,13 @@ func emailWriteError(err error) error {
 }
 
 type AuthSvc struct {
-	db     *gorm.DB
-	jwtSvc *JWTSvc
+	db           *gorm.DB
+	jwtSvc       *JWTSvc
+	deviceLogout bool
+}
+
+func (a *AuthSvc) EnableDeviceLogout() {
+	a.deviceLogout = true
 }
 
 func NewAuthSvc(db *gorm.DB, jwtSvc *JWTSvc) *AuthSvc {

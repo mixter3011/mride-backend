@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"mride-backend/internal/models"
@@ -22,6 +23,10 @@ type MockPushNotificationSvc struct {
 func (m *MockPushNotificationSvc) RegisterDeviceToken(userID uint, token, platform string) error {
 	args := m.Called(userID, token, platform)
 	return args.Error(0)
+}
+
+func (m *MockPushNotificationSvc) RegisterDeviceTokenForSession(_ context.Context, userID uint, _ string, token, platform string) error {
+	return m.RegisterDeviceToken(userID, token, platform)
 }
 
 func (m *MockPushNotificationSvc) UnregisterDeviceToken(userID uint, token string) error {
