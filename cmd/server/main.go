@@ -163,6 +163,7 @@ func main() {
 	protected := r.Group("/", middleware.AuthMiddleware(jwtSvc))
 	handlers.RegisterSavedPlaces(protected, services.NewSavedPlacesSvc(database))
 	{
+		protected.GET("/driver/status", handlers.NewDriverStatusHandler(services.NewDriverSvc(database)))
 		protected.POST("/auth/logout", authHandler.Logout)
 		protected.POST("/auth/logout-all", authHandler.LogoutAll)
 		protected.POST("/auth/send-otp", otpHandler.SendOTP)

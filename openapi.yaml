@@ -410,6 +410,46 @@ paths:
           $ref: '#/components/responses/LegacyAuthFailure'
         '429':
           description: Too many connection attempts.
+  /driver/status:
+    get:
+      summary: Get the caller's driver verification status
+      description: Returns only the caller's status. Accounts without a driver profile receive `not_started`.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Driver verification status for the authenticated account.
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: object
+                    required: [status]
+                    properties:
+                      status:
+                        type: string
+                        enum: [not_started, submitted, needs_review, verified, rejected, expired]
+        '401':
+          $ref: '#/components/responses/AuthFailure'
+        '500':
+          description: Could not read the status. The error code is `driver_status_failed`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestPolicyError'
+        '503':
+          description: Authentication temporarily unavailable. The error code is `auth_unavailable`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestPolicyError'
   /places/saved:
     get:
       summary: List the caller's saved places

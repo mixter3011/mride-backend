@@ -43,7 +43,11 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T10b | Add `GET /places/campus` | [ ] | T10a | Return the configured campus address and coordinates |
 | T10c | Add `GET /places/recent` | [ ] | T10a | Return recent pickup and destination points from rides the caller is authorized to see |
 | T10d | Unify ride pickup and destination data and expose addresses in settings | [ ] | T10a | Address and coordinates come from a single representation, with legacy API fields preserved during migration |
-| T11 | Driver documents (schema + endpoints): `driver_profiles`, `driver_documents`, `vehicles`; private docs bucket upload-url (<=10 MB, jpeg/png/pdf), `submit`, `GET /driver/status`; document numbers encrypted at rest; audit log | [ ] | T07 | Tests; raw numbers never in logs or passenger responses |
+| T11 | Driver documents (T11a–T11d): schema, private uploads, submission, status, encryption, and audit | [~] | T07 | Tested private upload and submission flow. Raw document numbers never appear in logs or passenger responses |
+| T11a | Add the driver profile, vehicle, and document schema and owner-only `GET /driver/status` | [x] | T04 | Reversible numbered migration. A document cannot reference another driver's vehicle. The authenticated route returns only the caller's status, including `not_started` before onboarding |
+| T11b | Add authenticated upload URLs for the private driver-document bucket | [ ] | T11a, T07 | Short-lived upload authorization is scoped to the caller and enforces the 10 MB limit and JPEG, PNG, or PDF content types. Mock-storage tests cover accepted and rejected requests |
+| T11c | Add document number encryption and submission audit storage | [ ] | T11a | Document numbers are encrypted before persistence. Tests cover encryption and rejection of tampered ciphertext. Audit records exclude raw numbers and signed URLs |
+| T11d | Add authenticated document submission with ownership and upload verification | [ ] | T11b, T11c | Submit verifies the caller's uploaded objects, records the submission and audit event atomically, and advances the status to `submitted`. Tests cover cross-account access and confirm that passenger responses and logs omit raw numbers |
 | T12 | Verification v1: OCR sidecar (open-source) -> extract name, number, expiry, plate -> rule checks (format, not expired, name fuzzy-match, RC plate = vehicle plate, duplicate document hash across accounts, blur/screenshot rejection) -> status `needs_review`; admin endpoints to list/approve/reject documents and to remove a user's avatar, behind a feature flag; `VerificationProvider` interface + mock for a paid API later; nightly expiry job with 14/7/1-day reminders | [ ] | T11 | Tests with sample fixtures; provider errors never auto-reject; status label rules from AGENTS.md respected |
 | T13 | Ride creation gate and passenger view: `POST /rides` returns 403 `driver_not_verified` unless driver is approved and plate matches approved RC; `GET /rides/{id}/driver-verification` returns only the safe summary | [ ] | T12 | IDOR + leakage tests (no images, numbers, DOB, addresses) |
 | T14 | Notifications data model: typed rows, grouping of consecutive unread chat messages, ISO-8601 UTC timestamps, find and fix the cause of "57w ago" values, endpoints (list, read, read-all, unread-count) with `deep_link`; chat list includes route, departure time, role, ride status, unread count, counterpart name and `avatar_url` | [ ] | T04 | Tests; old malformed rows handled |
@@ -72,6 +76,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T07a] GET `/me` and GET `/auth/profile` add `data.avatar_url` as a CDN URL or `null`. Breaking? No. Flutter can display initials when the field is null.
 - [T09] GET `/rides/nearby` adds `window_hours`, `heading_deg`, `distance_m`, and `is_live=false`. The default window is 24 hours for other drivers' rides. The caller's upcoming rides stay first even outside that window. Results cap at 30, and empty results return `data: []`. Clients that send `If-None-Match` can reuse their stored result on HTTP 304.
 - [T10a] GET and POST `/places/saved`, and GET, PUT, and DELETE `/places/saved/{id}`, manage the signed-in user's saved places. Each write takes a label, address, latitude, and longitude. PUT replaces all four values. The Flutter client can use these routes for saved addresses. Breaking? No.
+- [T11a] GET `/driver/status` returns the signed-in account's `data.status`. Accounts without a driver profile receive `not_started`. Breaking? No. Flutter can read it with the existing access token.
 
 ## T01a probe examples
 
@@ -257,6 +262,14 @@ curl -i -X DELETE -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/pl
 
 POST returns 201 and a `Location` header. DELETE returns 204. A foreign or missing place returns 404. Migration 000004 runs on API startup. Confirm a fresh backup using the T01d command before rolling out against the droplet database.
 
+## T11a driver status example
+
+```sh
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/driver/status"
+```
+
+Expect HTTP 200 with `data.status` set to `not_started` for an account without a driver profile. Migration 000005 runs on API startup. Confirm a fresh backup using the T01d command before rolling out against the droplet database.
+
 ## Open questions / blockers
 <!-- Agent records blockers here with the exact question. -->
 
@@ -265,6 +278,13 @@ POST returns 201 and a `Location` header. DELETE returns 204. A foreign or missi
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-07 — T11a — done
+
+- Migration 000005 adds driver profiles, vehicles, and documents. Driving licences belong to the account. Registration and insurance records must reference a vehicle owned by that account. The authenticated status route reads and returns only the caller's status.
+- Updated the numbered migrations, driver handler and tests, driver service, server routing, auth error formatting, OpenAPI, and task notes.
+- The focused route test passed for missing authentication, the caller's stored status, cross-account isolation, and a database failure. Disposable PostgreSQL 15 verified the up migration, ownership and type constraints, status validation, unique object keys, and document indexes. The down migration was reviewed. Build, vet, and the full race-enabled suite passed with five existing test skips. OpenAPI YAML and internal references validated.
+- T11b–T11d cover private uploads, encryption, audit storage, and submission. Migration 000005 reserves a ciphertext column for the submission flow.
 
 ### 2026-12-06 — T10a — done
 - Done: Added numbered migration 000004 with an owner foreign key and index. Added five authenticated CRUD routes. Reads and mutations use the caller's ID from authentication. Requests require a nonblank address and label plus valid coordinates. Responses use UTC timestamps.
