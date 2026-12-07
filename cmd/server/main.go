@@ -40,6 +40,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	campus, err := cfg.CampusPoint()
+	if err != nil {
+		log.Fatal(err)
+	}
 	r := gin.New()
 	if err := middleware.ConfigureTrustedProxies(r, cfg.TrustedProxyIPs); err != nil {
 		log.Fatal(err)
@@ -179,6 +183,7 @@ func main() {
 	protected := r.Group("/", middleware.AuthMiddleware(jwtSvc), recentEmail)
 	handlers.RegisterAvatarPublication(protected, avatarPublisher)
 	handlers.RegisterSavedPlaces(protected, services.NewSavedPlacesSvc(database))
+	protected.GET("/places/campus", handlers.NewCampusHandler(campus))
 	{
 		protected.GET("/driver/status", handlers.NewDriverStatusHandler(services.NewDriverSvc(database)))
 		protected.POST("/auth/logout", authHandler.Logout)

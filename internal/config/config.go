@@ -33,6 +33,9 @@ type Config struct {
 	AWSRegion           string
 	AWSAccessKeyID      string
 	AWSSecretAccessKey  string
+	CampusAddress       string
+	CampusLatitude      string
+	CampusLongitude     string
 }
 
 func (c *Config) ReverificationPeriod() (time.Duration, error) {
@@ -72,6 +75,9 @@ func Load() *Config {
 		AWSRegion:           os.Getenv("AWS_REGION"),
 		AWSAccessKeyID:      os.Getenv("AWS_ACCESS_KEY_ID"),
 		AWSSecretAccessKey:  os.Getenv("AWS_SECRET_ACCESS_KEY"),
+		CampusAddress:       os.Getenv("CAMPUS_ADDRESS"),
+		CampusLatitude:      os.Getenv("CAMPUS_LATITUDE"),
+		CampusLongitude:     os.Getenv("CAMPUS_LONGITUDE"),
 	}
 }
 

@@ -40,7 +40,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T09 | Nearby rides: `GET /rides/nearby` (PostGIS or bbox + haversine), radius/time window, ranking, `heading_deg`, `distance_m`, `is_live=false`, `my_role`, cap 30, ETag; empty list when none; never fabricate rides | [x] | T02 | Tests for radius, window, exclusion of cancelled/expired, own rides included |
 | T10 | Places (T10a–T10d) | [~] | T00 | Saved, campus, and recent places; address-based settings and one canonical pickup and destination representation |
 | T10a | Add authenticated saved places CRUD | [x] | T00 | Numbered migration and route tests for CRUD, address and coordinate validation, and owner isolation |
-| T10b | Add `GET /places/campus` | [ ] | T10a | Return the configured campus address and coordinates |
+| T10b | Add `GET /places/campus` | [x] | T10a | Return the configured campus address and coordinates |
 | T10c | Add `GET /places/recent` | [ ] | T10a | Return recent pickup and destination points from rides the caller is authorized to see |
 | T10d | Unify ride pickup and destination data and expose addresses in settings | [ ] | T10a | Address and coordinates come from a single representation, with legacy API fields preserved during migration |
 | T11 | Driver documents (T11a–T11d): schema, private uploads, submission, status, encryption, and audit | [~] | T07 | Tested private upload and submission flow. Raw document numbers never appear in logs or passenger responses |
@@ -106,6 +106,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T07c] POST `/me/avatar/confirm` takes the `upload_id` and returns `data.avatar_url`. DELETE `/me/avatar` returns 204 and clears the avatar on the profile. Breaking? No.
 - [T09] GET `/rides/nearby` adds `window_hours`, `heading_deg`, `distance_m`, and `is_live=false`. The default window is 24 hours for other drivers' rides. The caller's upcoming rides stay first even outside that window. Results cap at 30, and empty results return `data: []`. Clients that send `If-None-Match` can reuse their stored result on HTTP 304.
 - [T10a] GET and POST `/places/saved`, and GET, PUT, and DELETE `/places/saved/{id}`, manage the signed-in user's saved places. Each write takes a label, address, latitude, and longitude. PUT replaces all four values. The Flutter client can use these routes for saved addresses. Breaking? No.
+- [T10b] GET `/places/campus` returns the configured campus point. Flutter can omit the campus shortcut on HTTP 404 `campus_not_configured`. Breaking? No.
 - [T11a] GET `/driver/status` returns the signed-in account's `data.status`. Accounts without a driver profile receive `not_started`. Breaking? No. Flutter can read it with the existing access token.
 - [T12a] Verification assessment is an internal backend package.
 - [T13a] GET `/rides/{id}/driver-verification` is available to active passengers on scheduled or started rides. Flutter can display the declared `vehicle_model` and `masked_plate` when present. Display a verified label only when `verified` is true. Breaking? No.
@@ -352,6 +353,14 @@ curl -i -X DELETE -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/pl
 
 POST returns 201 and a `Location` header. DELETE returns 204. A foreign or missing place returns 404. Migration 000004 runs on API startup. Confirm a fresh backup using the T01d command before rolling out against the droplet database.
 
+## T10b campus example
+
+```sh
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/places/campus"
+```
+
+Set `CAMPUS_ADDRESS`, `CAMPUS_LATITUDE`, and `CAMPUS_LONGITUDE` together to publish the operator-approved campus pickup point.
+
 ## T11a driver status example
 
 ```sh
@@ -405,6 +414,11 @@ The join returns HTTP 200 after the seat is reserved. Competing requests for the
 - [T14d] Which screen showed "57w ago", and what timestamp value did the affected response contain? A redacted response containing just the timestamp and field name is sufficient for triage.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-07 — T10b — done
+
+- Added a JWT-protected campus lookup using the saved-place point shape. Startup validates the full configuration, and an unset point returns `campus_not_configured`.
+- Config and route fixtures cover authentication, unavailable configuration, coordinate zero, and invalid coordinates. Supply the approved pickup coordinates through deployment configuration.
 
 ### 2026-12-07 — T17b — done
 
