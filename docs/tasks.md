@@ -76,7 +76,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T16e | Add `Idempotency-Key` on ride create, join, and leave | [ ] | T13b, T16a | Tests cover retries, concurrent identical requests, and conflicting reuse of a key |
 | T17 | Final API and deployment documentation (T17a–T17d) | [~] | all | OpenAPI validates, settings and changed endpoints are documented, and the client handoff lists deferred items and hooks |
 | T17a | Audit and document the current environment settings | [x] | - | The sample accounts for current Go environment reads and Compose interpolation inputs; credential examples are empty |
-| T17b | Reconcile production Compose environment wiring with Go configuration | [ ] | T17a | A fixture verifies that Compose forwards the database URL and supported API settings under the names Go reads |
+| T17b | Reconcile production Compose environment wiring with Go configuration | [x] | T17a | A fixture verifies that Compose forwards the database URL and supported API settings under the names Go reads |
 | T17c | Complete OpenAPI and curl examples for new and changed endpoints | [ ] | T06–T16 | Published paths and responses match the implemented API and the spec validates |
 | T17d | Finalise the Flutter contract and list deferred items and hooks | [ ] | T17b, T17c | The handoff reflects shipped behavior and explicitly records deferred features |
 
@@ -113,6 +113,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T15a] POST `/push/register` now handles overlapping requests atomically. Flutter can repeat registration with its current token and platform. Breaking? No.
 - [T16a] POST `/ride/{id}/join` grants a contested seat to only one passenger. The other caller receives the existing HTTP 400 `no available seats` response. A duplicate active membership receives HTTP 400 `you have already joined this ride`. Breaking? No.
 - [T17a] Deployment environment reference updated for backend operators.
+- [T17b] Production Compose supplies the API database URL as `DB_URL`. Deployments can set an explicit override in their environment.
 
 ## T01a probe examples
 
@@ -404,6 +405,11 @@ The join returns HTTP 200 after the seat is reserved. Competing requests for the
 - [T14d] Which screen showed "57w ago", and what timestamp value did the affected response contain? A redacted response containing just the timestamp and field name is sufficient for triage.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-07 — T17b — done
+
+- Production Compose now passes the generated PostgreSQL URL under `DB_URL`, and accepts an explicit override for alternate databases or percent-encoded credentials. The service's environment file already forwards additional API settings such as Maps, avatar CDN, and email re-verification.
+- A synthetic Compose fixture verified the generated URL, the explicit override, and service environment forwarding. No live configuration was read or modified. Confirm a fresh backup using the T01d command before rebuilding the API on the droplet.
 
 ### 2026-12-07 — T07c — done
 

@@ -35,7 +35,7 @@ services:
       - PORT=8080
       - GIN_MODE=release
       - TRUSTED_PROXY_IPS=${TRUSTED_PROXY_IPS:-}
-      - DATABASE_URL=postgresql://${DB_USER}:${DB_PASSWORD}@postgres:5432/${DB_NAME}?sslmode=disable
+      - DB_URL=${DB_URL:-postgresql://${DB_USER}:${DB_PASSWORD}@postgres:5432/${DB_NAME}?sslmode=disable}
       - JWT_SECRET=${JWT_SECRET}
       - TWILIO_SID=${TWILIO_SID}
       - TWILIO_TOKEN=${TWILIO_TOKEN}
