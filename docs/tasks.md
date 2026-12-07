@@ -74,7 +74,11 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T16c | Complete app-level rate limits, security headers, and request body limits | [ ] | T01d, T06c, T11d | Cover auth, OTP, and document routes with tests for throttling and oversized bodies |
 | T16d | Drain WebSockets on graceful shutdown | [ ] | T04d | Test shutdown and connection cleanup with active sockets |
 | T16e | Add `Idempotency-Key` on ride create, join, and leave | [ ] | T13b, T16a | Tests cover retries, concurrent identical requests, and conflicting reuse of a key |
-| T17 | Finalise: `openapi.yaml` for all new/changed endpoints, complete `.env.example`, curl examples, final "Client contract changes", list of deferred items and hooks | [ ] | all | Spec validates; env vars all documented |
+| T17 | Final API and deployment documentation (T17a–T17d) | [~] | all | OpenAPI validates, settings and changed endpoints are documented, and the client handoff lists deferred items and hooks |
+| T17a | Audit and document the current environment settings | [x] | - | The sample accounts for current Go environment reads and Compose interpolation inputs; credential examples are empty |
+| T17b | Reconcile production Compose environment wiring with Go configuration | [ ] | T17a | A fixture verifies that Compose forwards the database URL and supported API settings under the names Go reads |
+| T17c | Complete OpenAPI and curl examples for new and changed endpoints | [ ] | T06–T16 | Published paths and responses match the implemented API and the spec validates |
+| T17d | Finalise the Flutter contract and list deferred items and hooks | [ ] | T17b, T17c | The handoff reflects shipped behavior and explicitly records deferred features |
 
 ## Deferred (do not start)
 Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
@@ -103,6 +107,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T14a] GET `/notifications` returns UTC `created_at` and `updated_at`. Flutter can suppress relative age when the optional `timestamp_unknown` flag is true. Breaking? No.
 - [T15a] POST `/push/register` now handles overlapping requests atomically. Flutter can repeat registration with its current token and platform. Breaking? No.
 - [T16a] POST `/ride/{id}/join` grants a contested seat to only one passenger. The other caller receives the existing HTTP 400 `no available seats` response. A duplicate active membership receives HTTP 400 `you have already joined this ride`. Breaking? No.
+- [T17a] Deployment environment reference updated for backend operators.
 
 ## T01a probe examples
 
@@ -341,6 +346,13 @@ The join returns HTTP 200 after the seat is reserved. Competing requests for the
 - [T14d] Which screen showed "57w ago", and what timestamp value did the affected response contain? A redacted response containing just the timestamp and field name is sufficient for triage.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-07 — T17a — done
+
+- Expanded `.env.example` for PostgreSQL, API port, Maps, Resend, Twilio, and Firebase. The audit accounted for 19 Go environment reads and 11 Compose interpolation inputs, including the GitHub-provided CI flag. Credential values remain blank in the sample.
+- The checked-in production Compose file passes `DATABASE_URL`, while the API reads `DB_URL` outside GitHub Actions. It also lacks mappings for several supported settings, including the Maps key and avatar CDN URL. T17b tracks that wiring.
+- T17c–T17d cover route documentation and the final Flutter and deferred-feature handoff once earlier tasks are ready.
+- The environment coverage check, OpenAPI YAML and local references, build, vet, and race-enabled suite passed. The suite had five existing skips.
 
 ### 2026-12-07 — T16a — done
 
