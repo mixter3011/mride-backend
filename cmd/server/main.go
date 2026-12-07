@@ -184,6 +184,7 @@ func main() {
 	handlers.RegisterAvatarPublication(protected, avatarPublisher)
 	handlers.RegisterSavedPlaces(protected, services.NewSavedPlacesSvc(database))
 	protected.GET("/places/campus", handlers.NewCampusHandler(campus))
+	protected.GET("/places/recent", handlers.NewRecentPlacesHandler(rideSvc))
 	{
 		protected.GET("/driver/status", handlers.NewDriverStatusHandler(services.NewDriverSvc(database)))
 		protected.POST("/auth/logout", authHandler.Logout)

@@ -14,6 +14,32 @@ x-request-policy:
     response:
       $ref: '#/components/responses/AuthRateLimited'
 paths:
+  /places/recent:
+    get:
+      summary: List distinct pickup and destination points from the caller's rides
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema: {type: integer, default: 10, minimum: 1, maximum: 20}
+      responses:
+        '200':
+          description: Recent points, or an empty array.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: {type: string}
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PlacePoint'
+        '400':
+          description: Invalid limit.
+        '401':
+          $ref: '#/components/responses/AuthFailure'
   /places/campus:
     get:
       summary: Get the configured campus pickup point
@@ -1015,6 +1041,13 @@ components:
         to the refresh endpoint. Rotating sessions issue 15-minute access tokens.
         Existing non-rotating sessions keep the 24-hour access-token lifetime.
   schemas:
+    PlacePoint:
+      type: object
+      required: [address, latitude, longitude]
+      properties:
+        address: {type: string}
+        latitude: {type: number, minimum: -90, maximum: 90}
+        longitude: {type: number, minimum: -180, maximum: 180}
     SavedPlaceInput:
       type: object
       required: [label, address, latitude, longitude]

@@ -41,7 +41,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T10 | Places (T10a–T10d) | [~] | T00 | Saved, campus, and recent places; address-based settings and one canonical pickup and destination representation |
 | T10a | Add authenticated saved places CRUD | [x] | T00 | Numbered migration and route tests for CRUD, address and coordinate validation, and owner isolation |
 | T10b | Add `GET /places/campus` | [x] | T10a | Return the configured campus address and coordinates |
-| T10c | Add `GET /places/recent` | [ ] | T10a | Return recent pickup and destination points from rides the caller is authorized to see |
+| T10c | Add `GET /places/recent` | [x] | T10a | Return recent pickup and destination points from rides the caller is authorized to see |
 | T10d | Unify ride pickup and destination data and expose addresses in settings | [ ] | T10a | Address and coordinates come from a single representation, with legacy API fields preserved during migration |
 | T11 | Driver documents (T11a–T11d): schema, private uploads, submission, status, encryption, and audit | [~] | T07 | Tested private upload and submission flow. Raw document numbers never appear in logs or passenger responses |
 | T11a | Add the driver profile, vehicle, and document schema and owner-only `GET /driver/status` | [x] | T04 | Reversible numbered migration. A document cannot reference another driver's vehicle. The authenticated route returns only the caller's status, including `not_started` before onboarding |
@@ -107,6 +107,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T09] GET `/rides/nearby` adds `window_hours`, `heading_deg`, `distance_m`, and `is_live=false`. The default window is 24 hours for other drivers' rides. The caller's upcoming rides stay first even outside that window. Results cap at 30, and empty results return `data: []`. Clients that send `If-None-Match` can reuse their stored result on HTTP 304.
 - [T10a] GET and POST `/places/saved`, and GET, PUT, and DELETE `/places/saved/{id}`, manage the signed-in user's saved places. Each write takes a label, address, latitude, and longitude. PUT replaces all four values. The Flutter client can use these routes for saved addresses. Breaking? No.
 - [T10b] GET `/places/campus` returns the configured campus point. Flutter can omit the campus shortcut on HTTP 404 `campus_not_configured`. Breaking? No.
+- [T10c] GET `/places/recent` returns up to 20 distinct ride points with `address`, `latitude`, and `longitude`. Breaking? No.
 - [T11a] GET `/driver/status` returns the signed-in account's `data.status`. Accounts without a driver profile receive `not_started`. Breaking? No. Flutter can read it with the existing access token.
 - [T12a] Verification assessment is an internal backend package.
 - [T13a] GET `/rides/{id}/driver-verification` is available to active passengers on scheduled or started rides. Flutter can display the declared `vehicle_model` and `masked_plate` when present. Display a verified label only when `verified` is true. Breaking? No.
@@ -361,6 +362,14 @@ curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/places/campu
 
 Set `CAMPUS_ADDRESS`, `CAMPUS_LATITUDE`, and `CAMPUS_LONGITUDE` together to publish the operator-approved campus pickup point.
 
+## T10c recent places example
+
+```sh
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/places/recent?limit=10"
+```
+
+Recent points are derived from the newest 50 rides the caller drove or has an active or completed membership in. Requests default to ten points, and an account with no recent points receives an empty array.
+
 ## T11a driver status example
 
 ```sh
@@ -414,6 +423,12 @@ The join returns HTTP 200 after the seat is reserved. Competing requests for the
 - [T14d] Which screen showed "57w ago", and what timestamp value did the affected response contain? A redacted response containing just the timestamp and field name is sufficient for triage.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-07 — T10c — done
+
+- Added authenticated recent places from owned rides and active or completed memberships. The query excludes unrelated rides and memberships marked left. Returned points keep the newest address spelling and skip repeated or invalid points.
+- The HTTP fixture covers duplicate points, foreign rides, left and completed memberships, authentication, an empty result, and the result limit.
+- Build, vet, and the full race-enabled suite passed with five existing skips, including the campus route and configuration fixtures.
 
 ### 2026-12-07 — T10b — done
 
