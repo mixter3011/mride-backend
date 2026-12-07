@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -332,90 +333,87 @@ func (r *RideSvc) GetNearbyRides(userID uint, req models.NearbyRidesReq) ([]mode
 
 func (r *RideSvc) JoinRide(userID, rideID uint) error {
 	var ride models.Ride
-	if err := r.db.First(&ride, rideID).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		// The ride row serializes all attempts to reserve a seat on this ride.
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id", "user_id", "status", "passenger_count").
+			Where("id = ?", rideID).Take(&ride).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return fmt.Errorf("ride not found")
 		}
-		return err
-	}
-
-	if ride.UserID == userID {
-		return fmt.Errorf("cannot join your own ride")
-	}
-
-	if ride.Status != "active" {
-		return fmt.Errorf("ride is not active")
-	}
-
-	var existing models.RidePassenger
-	err := r.db.Where("ride_id = ? AND passenger_id = ? AND status = ?", rideID, userID, "active").First(&existing).Error
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return err
-	}
-	if err == nil {
-		return fmt.Errorf("you have already joined this ride")
-	}
-
-	var joinedCount int64
-	r.db.Model(&models.RidePassenger{}).Where("ride_id = ? AND status = ?", rideID, "active").Count(&joinedCount)
-
-	if int(joinedCount) >= ride.PassengerCount {
-		return fmt.Errorf("no available seats")
-	}
-
-	passenger := models.RidePassenger{
-		RideID:      rideID,
-		PassengerID: userID,
-		Status:      "active",
-	}
-
-	return r.db.Transaction(func(tx *gorm.DB) error {
-		var current models.Ride
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Select("status").First(&current, rideID).Error; err != nil {
+		if err != nil {
 			return err
 		}
-		if current.Status != "active" {
+
+		if ride.UserID == userID {
+			return fmt.Errorf("cannot join your own ride")
+		}
+
+		if ride.Status != "active" {
 			return fmt.Errorf("ride is not active")
 		}
-		if err := tx.Create(&passenger).Error; err != nil {
+
+		var existing models.RidePassenger
+		err = tx.Where("ride_id = ? AND passenger_id = ? AND status = ?", rideID, userID, "active").Take(&existing).Error
+		if err == nil {
+			return fmt.Errorf("you have already joined this ride")
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
 
+		var joinedCount int64
+		if err := tx.Model(&models.RidePassenger{}).
+			Where("ride_id = ? AND status = ?", rideID, "active").Count(&joinedCount).Error; err != nil {
+			return err
+		}
+
+		if joinedCount >= int64(ride.PassengerCount) {
+			return fmt.Errorf("no available seats")
+		}
+
+		return tx.Create(&models.RidePassenger{
+			RideID:      rideID,
+			PassengerID: userID,
+			Status:      "active",
+		}).Error
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return err
+	}
+
+	if r.notificationSvc != nil {
 		var user models.User
 		passengerName := "Unknown User"
-		if err := tx.First(&user, userID).Error; err == nil {
+		if err := r.db.First(&user, userID).Error; err == nil {
 			passengerName = user.FullName
 		}
+		if err := r.notificationSvc.CreateRideJoinNotification(ride.UserID, rideID, userID, passengerName); err != nil {
+			log.Printf("Failed to create ride join notification: %v", err)
+		}
+	}
 
-		if r.notificationSvc != nil {
-			if err := r.notificationSvc.CreateRideJoinNotification(ride.UserID, rideID, userID, passengerName); err != nil {
-				log.Printf("Failed to create ride join notification: %v", err)
-			}
+	if r.webSocketSvc != nil {
+		wsMsg := WSMessage{
+			Type:    "chat_room_update",
+			Title:   "Chat Available",
+			Message: "New chat available",
+			Data: map[string]interface{}{
+				"ride_id": rideID,
+				"action":  "passenger_joined",
+			},
 		}
 
-		if r.webSocketSvc != nil {
-			wsMsg := WSMessage{
-				Type:    "chat_room_update",
-				Title:   "Chat Available",
-				Message: "New chat available",
-				Data: map[string]interface{}{
-					"ride_id": rideID,
-					"action":  "passenger_joined",
-				},
-			}
-
-			if err := r.webSocketSvc.SendToUser(int(ride.UserID), wsMsg); err != nil {
-				log.Printf("Failed to notify driver about new chat: %v", err)
-			}
-
-			if err := r.webSocketSvc.SendToUser(int(userID), wsMsg); err != nil {
-				log.Printf("Failed to notify passenger about new chat: %v", err)
-			}
+		if err := r.webSocketSvc.SendToUser(int(ride.UserID), wsMsg); err != nil {
+			log.Printf("Failed to notify driver about new chat: %v", err)
 		}
 
-		return nil
-	})
+		if err := r.webSocketSvc.SendToUser(int(userID), wsMsg); err != nil {
+			log.Printf("Failed to notify passenger about new chat: %v", err)
+		}
+	}
+
+	return nil
 }
 
 func (r *RideSvc) LeaveRide(userID, rideID uint) error {

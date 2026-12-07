@@ -14,6 +14,41 @@ x-request-policy:
     response:
       $ref: '#/components/responses/AuthRateLimited'
 paths:
+  /ride/{id}/join:
+    post:
+      summary: Reserve a seat on a ride
+      description: >
+        Requires an active ride with an available seat. If requests compete for
+        the last seat, only one succeeds. An existing active membership prevents
+        the same passenger from joining again.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64, minimum: 1}
+      responses:
+        '200':
+          description: The caller joined the ride.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message: {type: string, example: Successfully joined the ride}
+        '400':
+          description: The request could not join the ride.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: {type: string, example: no available seats}
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
   /push/register:
     post:
       summary: Register or refresh a push device token

@@ -68,7 +68,12 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T15b | Prune tokens that FCM reports as unregistered | [ ] | T15a | Fake sender tests cover unregistered, retryable, and payload failures. An in-flight send cannot disable a newer registration |
 | T15c | Remove the applicable push registrations on logout | [ ] | T15a | A single-device logout preserves the user's other devices. Logout-all deactivates the caller's devices |
 | T15d | Audit environment credentials and document the iOS APNs and legacy-token rollout | [ ] | T15b | Document the APNs key upload for `com.mriirs.mride` in `mridefront` and how to retire tokens from `com.example.mride` based on reliable evidence |
-| T16 | Hardening: app-level rate limits (auth/OTP/documents), security headers, request size limits, graceful shutdown (drain WebSockets), authorisation sweep with IDOR tests, `Idempotency-Key` on create/join/leave, row lock around seat decrement | [ ] | T06, T13 | Concurrent-join test cannot overbook; IDOR tests pass |
+| T16 | Backend hardening (T16a–T16e) | [~] | T06, T13 | Concurrent joins cannot overbook and authorization tests prevent cross-account access |
+| T16a | Serialize ride seat reservations with a PostgreSQL row lock | [x] | T05 | Concurrent join tests cover the last seat and duplicate memberships |
+| T16b | Audit route authorization | [ ] | T13 | Add cross-account access tests for routes that read or mutate resources by ID |
+| T16c | Complete app-level rate limits, security headers, and request body limits | [ ] | T01d, T06c, T11d | Cover auth, OTP, and document routes with tests for throttling and oversized bodies |
+| T16d | Drain WebSockets on graceful shutdown | [ ] | T04d | Test shutdown and connection cleanup with active sockets |
+| T16e | Add `Idempotency-Key` on ride create, join, and leave | [ ] | T13b, T16a | Tests cover retries, concurrent identical requests, and conflicting reuse of a key |
 | T17 | Finalise: `openapi.yaml` for all new/changed endpoints, complete `.env.example`, curl examples, final "Client contract changes", list of deferred items and hooks | [ ] | all | Spec validates; env vars all documented |
 
 ## Deferred (do not start)
@@ -97,6 +102,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T13a] GET `/rides/{id}/driver-verification` is available to active passengers on scheduled or started rides. Flutter can display the declared `vehicle_model` and `masked_plate` when present. Display a verified label only when `verified` is true. Breaking? No.
 - [T14a] GET `/notifications` returns UTC `created_at` and `updated_at`. Flutter can suppress relative age when the optional `timestamp_unknown` flag is true. Breaking? No.
 - [T15a] POST `/push/register` now handles overlapping requests atomically. Flutter can repeat registration with its current token and platform. Breaking? No.
+- [T16a] POST `/ride/{id}/join` grants a contested seat to only one passenger. The other caller receives the existing HTTP 400 `no available seats` response. A duplicate active membership receives HTTP 400 `you have already joined this ride`. Breaking? No.
 
 ## T01a probe examples
 
@@ -316,6 +322,15 @@ curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application
 
 Use a private test request file with the device's `token` and `platform` (`ios`, `android`, or `web`). Registration returns HTTP 200 on a push-enabled API and associates the token with the signed-in account.
 
+## T16a ride join example
+
+```sh
+curl -i -X POST -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+  "${API_BASE_URL}/ride/${RIDE_ID}/join"
+```
+
+The join returns HTTP 200 after the seat is reserved. Competing requests for the final seat produce one 200 and one 400. Joining twice from the same account creates one active membership.
+
 ## Open questions / blockers
 <!-- Agent records blockers here with the exact question. -->
 
@@ -326,6 +341,14 @@ Use a private test request file with the device's `token` and `platform` (`ios`,
 - [T14d] Which screen showed "57w ago", and what timestamp value did the affected response contain? A redacted response containing just the timestamp and field name is sufficient for triage.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-07 — T16a — done
+
+- Two authenticated requests reproduced two successful responses in the last-seat and duplicate-passenger fixtures. The backend checked capacity and existing memberships before taking the ride lock.
+- The ride service now locks the ride in a read-committed transaction before checking status, ownership, existing membership, and capacity. It inserts the passenger inside that transaction and sends notifications after commit. Updated the join route test, OpenAPI, and task notes.
+- Both concurrent cases passed on SQLite and disposable PostgreSQL 15. Build, vet, and the full race-enabled suite passed with five existing test skips. OpenAPI YAML and local references validated.
+- The concurrent route fixture uses SQLite by default and accepts `-args -join-test-postgres <disposable-dsn>` for a PostgreSQL run. Use that flag only with a fresh disposable UTF-8 database.
+- T16b–T16e cover the authorization audit, request hardening, graceful WebSocket shutdown, and idempotency.
 
 ### 2026-12-07 — T15a — done
 
