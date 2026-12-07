@@ -188,8 +188,8 @@ func (h *AuthHandler) RequestPhoneUpdate(c *gin.Context) {
 	}
 
 	code := h.otpSvc.GenCode()
-	if err := h.otpSvc.SaveOTP(req.Phone, code); err != nil {
-		utils.ErrJSON(c, http.StatusInternalServerError, "Failed to generate OTP")
+	if err := h.otpSvc.SaveChallenge(userID.(int), services.OTPPhoneChange, req.Phone, code); err != nil {
+		writeOTPRequestError(c, err)
 		return
 	}
 
@@ -227,7 +227,7 @@ func (h *AuthHandler) ConfirmPhoneUpdate(c *gin.Context) {
 		return
 	}
 
-	err = h.otpSvc.VerifyOTP(pendingPhone, req.OTP)
+	err = h.otpSvc.VerifyChallenge(userID.(int), services.OTPPhoneChange, pendingPhone, req.OTP)
 	if err != nil {
 		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
 		return

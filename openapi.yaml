@@ -390,6 +390,7 @@ paths:
   /auth/send-email-otp:
     post:
       summary: Send an OTP to an eligible email address
+      description: The code expires after ten minutes and is bound to the signed-in account and email address.
       security:
         - bearerAuth: []
       responses:
@@ -401,6 +402,8 @@ paths:
           $ref: '#/components/responses/LegacyAuthFailure'
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
+        '429':
+          description: OTP resend limit reached.
   /auth/verify-email-otp:
     post:
       summary: Verify the OTP for an eligible email address
@@ -427,6 +430,20 @@ paths:
           $ref: '#/components/responses/LegacyAuthFailure'
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
+        '429':
+          description: OTP resend limit reached.
+  /auth/verify-otp:
+    post:
+      summary: Verify the signed-in account's current phone
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Phone verified.
+        '400':
+          description: Invalid, expired, used, or locked OTP.
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
   /update/profile:
     put:
       summary: Update the signed-in user's profile
@@ -454,6 +471,20 @@ paths:
           $ref: '#/components/responses/LegacyAuthFailure'
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
+        '429':
+          description: OTP resend limit reached.
+  /update/phone/confirm-update:
+    post:
+      summary: Verify and apply the signed-in account's pending phone change
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Phone number updated.
+        '400':
+          description: Missing pending change or invalid, expired, used, or locked OTP.
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
   /auth/refresh:
     post:
       summary: Exchange the current refresh token for an access token

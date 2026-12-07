@@ -47,7 +47,7 @@ func (h *OTPHandler) SendOTP(c *gin.Context) {
 		return
 	}
 
-	phoneExists, err := h.authSvc.PhoneExists(req.Phone)
+	phoneExists, err := h.authSvc.PhoneExistsForOtherUser(userID.(int), req.Phone)
 	if err != nil {
 		utils.ErrJSON(c, http.StatusInternalServerError, "Database error")
 		return
@@ -57,14 +57,13 @@ func (h *OTPHandler) SendOTP(c *gin.Context) {
 		return
 	}
 
-	if err := h.authSvc.UpdatePhone(userID.(int), req.Phone); err != nil {
-		utils.ErrJSON(c, http.StatusInternalServerError, "Failed to update phone")
+	code := h.otpSvc.GenCode()
+	if err := h.otpSvc.SaveChallenge(userID.(int), services.OTPPhone, req.Phone, code); err != nil {
+		writeOTPRequestError(c, err)
 		return
 	}
-
-	code := h.otpSvc.GenCode()
-	if err := h.otpSvc.SaveOTP(req.Phone, code); err != nil {
-		utils.ErrJSON(c, http.StatusInternalServerError, "Failed to generate OTP")
+	if err := h.authSvc.UpdatePhone(userID.(int), req.Phone); err != nil {
+		utils.ErrJSON(c, http.StatusInternalServerError, "Failed to update phone")
 		return
 	}
 
@@ -93,8 +92,8 @@ func (h *OTPHandler) SendEmailOTP(c *gin.Context) {
 	}
 
 	code := h.otpSvc.GenCode()
-	if err := h.otpSvc.SaveEmailOTP(req.Email, code); err != nil {
-		utils.ErrJSON(c, http.StatusInternalServerError, "Failed to generate OTP")
+	if err := h.otpSvc.SaveChallenge(userID.(int), services.OTPEmail, req.Email, code); err != nil {
+		writeOTPRequestError(c, err)
 		return
 	}
 
@@ -119,12 +118,12 @@ func (h *OTPHandler) VerifyOTP(c *gin.Context) {
 		return
 	}
 
-	if err := h.otpSvc.VerifyOTP(req.Phone, req.Code); err != nil {
+	if err := h.otpSvc.VerifyChallenge(userID.(int), services.OTPPhone, req.Phone, req.Code); err != nil {
 		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	if err := h.authSvc.VerifyPhone(userID.(int)); err != nil {
+	if err := h.authSvc.VerifyCurrentPhone(userID.(int), req.Phone); err != nil {
 		utils.ErrJSON(c, http.StatusInternalServerError, "Failed to verify phone")
 		return
 	}
@@ -148,12 +147,20 @@ func (h *OTPHandler) VerifyEmailOTP(c *gin.Context) {
 		return
 	}
 
-	if err := h.otpSvc.VerifyEmailOTP(req.Email, req.Code); err != nil {
+	if err := h.otpSvc.VerifyChallenge(userID.(int), services.OTPEmail, req.Email, req.Code); err != nil {
 		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
 		return
 	}
 
 	utils.SuccJSON(c, "Email OTP verified successfully", nil)
+}
+
+func writeOTPRequestError(c *gin.Context, err error) {
+	if errors.Is(err, services.ErrOTPRateLimited) {
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": services.ErrOTPRateLimited.Error(), "code": "otp_rate_limited"})
+		return
+	}
+	utils.ErrJSON(c, http.StatusInternalServerError, "Failed to generate OTP")
 }
 
 func allowOTPAccount(c *gin.Context, authSvc *services.AuthSvc, policy utils.EmailPolicy, userID int) bool {

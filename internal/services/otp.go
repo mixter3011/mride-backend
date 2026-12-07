@@ -1,8 +1,9 @@
 package services
 
 import (
+	"crypto/rand"
 	"fmt"
-	"math/rand"
+	"math/big"
 	"mride-backend/internal/models"
 	"net/http"
 	"net/url"
@@ -21,9 +22,11 @@ type OTPSvc struct {
 	twilioPhone string
 
 	resendAPIKey string
+	challengeKey []byte
+	now          func() time.Time
 }
 
-func NewOTPSvc(db *gorm.DB, sid, token, phone string) *OTPSvc {
+func NewOTPSvc(db *gorm.DB, sid, token, phone, signingKey string) *OTPSvc {
 	return &OTPSvc{
 		db:          db,
 		twilioSID:   sid,
@@ -31,86 +34,22 @@ func NewOTPSvc(db *gorm.DB, sid, token, phone string) *OTPSvc {
 		twilioPhone: phone,
 
 		resendAPIKey: os.Getenv("RESEND_API_KEY"),
+		challengeKey: []byte(signingKey),
+		now:          db.NowFunc,
 	}
 }
 
 func (o *OTPSvc) GenCode() string {
-	return fmt.Sprintf("%06d", rand.Intn(1000000))
+	code, _ := o.GenCryptoCode()
+	return code
 }
 
 func (o *OTPSvc) GenCryptoCode() (string, error) {
-	codes := make([]byte, 6)
-	if _, err := rand.Read(codes); err != nil {
+	value, err := rand.Int(rand.Reader, big.NewInt(1000000))
+	if err != nil {
 		return "", err
 	}
-	for i := 0; i < 6; i++ {
-		codes[i] = uint8(48 + (codes[i] % 10))
-	}
-	return string(codes), nil
-}
-
-func (o *OTPSvc) SaveOTP(phone, code string) error {
-	otp := models.OTP{
-		Phone:     phone,
-		Code:      code,
-		ExpiresAt: time.Now().Add(5 * time.Minute),
-		Used:      false,
-	}
-
-	result := o.db.Create(&otp)
-	return result.Error
-}
-
-func (o *OTPSvc) SaveEmailOTP(email, code string) error {
-	otp := models.OTP{
-		Email:     email,
-		Code:      code,
-		ExpiresAt: time.Now().Add(5 * time.Minute),
-		Used:      false,
-	}
-
-	result := o.db.Create(&otp)
-	return result.Error
-}
-
-func (o *OTPSvc) VerifyOTP(phone, code string) error {
-	var otp models.OTP
-
-	result := o.db.Where("phone = ? AND code = ? AND used = ?", phone, code, false).Order("created_at DESC").First(&otp)
-
-	if result.Error != nil {
-		if result.Error == gorm.ErrRecordNotFound {
-			return fmt.Errorf("invalid OTP")
-		}
-		return result.Error
-	}
-
-	if time.Now().After(otp.ExpiresAt) {
-		return fmt.Errorf("OTP expired")
-	}
-
-	result = o.db.Model(&otp).Update("used", true)
-	return result.Error
-}
-
-func (o *OTPSvc) VerifyEmailOTP(email, code string) error {
-	var otp models.OTP
-
-	result := o.db.Where("email = ? AND code = ? AND used = ?", email, code, false).Order("created_at DESC").First(&otp)
-
-	if result.Error != nil {
-		if result.Error == gorm.ErrRecordNotFound {
-			return fmt.Errorf("invalid OTP")
-		}
-		return result.Error
-	}
-
-	if time.Now().After(otp.ExpiresAt) {
-		return fmt.Errorf("OTP expired")
-	}
-
-	result = o.db.Model(&otp).Update("used", true)
-	return result.Error
+	return fmt.Sprintf("%06d", value.Int64()), nil
 }
 
 func (a *AuthSvc) EmailExists(email string) (bool, error) {
@@ -167,7 +106,7 @@ func (o *OTPSvc) SendEmailOTP(email, code string) error {
 		From:    "MRIDE <auth@mride.saby.to>",
 		To:      []string{email},
 		Subject: "OTP for MRIDE",
-		Text:    fmt.Sprintf("%s is your OTP to verify authentication for MRIDE. This OTP will expire in 5 minutes.", code),
+		Text:    fmt.Sprintf("%s is your OTP to verify authentication for MRIDE. This OTP will expire in 10 minutes.", code),
 	}
 
 	_, err := client.Emails.Send(params)

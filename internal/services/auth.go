@@ -178,13 +178,29 @@ func (a *AuthSvc) PhoneExists(phone string) (bool, error) {
 	return count > 0, nil
 }
 
+func (a *AuthSvc) PhoneExistsForOtherUser(userID int, phone string) (bool, error) {
+	var count int64
+	err := a.db.Model(&models.User{}).Where("phone = ? AND id <> ?", phone, userID).Count(&count).Error
+	return count > 0, err
+}
+
 func (a *AuthSvc) StorePendingPhoneUpdate(userID int, phone string) error {
 	pendingUpdate := models.PendingPhoneUpdate{
 		UserID:   uint(userID),
 		NewPhone: phone,
 	}
 
-	return a.db.Create(&pendingUpdate).Error
+	return a.db.Transaction(func(tx *gorm.DB) error {
+		var user models.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&user, userID).Error; err != nil {
+			return err
+		}
+		result := tx.Model(&models.PendingPhoneUpdate{}).Where("user_id = ?", userID).Update("new_phone", phone)
+		if result.Error != nil || result.RowsAffected > 0 {
+			return result.Error
+		}
+		return tx.Create(&pendingUpdate).Error
+	})
 }
 
 func (a *AuthSvc) GetPendingPhoneUpdate(userID int) (string, error) {
@@ -214,7 +230,16 @@ func (a *AuthSvc) UpdateLocation(userID int, latitude, longitude float64) error 
 }
 
 func (a *AuthSvc) UpdatePhone(userID int, phone string) error {
-	return a.db.Model(&models.User{}).Where("id = ?", userID).Update("phone", phone).Error
+	return a.db.Model(&models.User{}).Where("id = ? AND (phone IS NULL OR phone <> ?)", userID, phone).
+		Updates(map[string]interface{}{"phone": phone, "phone_verified": false}).Error
+}
+
+func (a *AuthSvc) VerifyCurrentPhone(userID int, phone string) error {
+	result := a.db.Model(&models.User{}).Where("id = ? AND phone = ?", userID, phone).Update("phone_verified", true)
+	if result.Error == nil && result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return result.Error
 }
 
 func (a *AuthSvc) VerifyPhone(userID int) error {

@@ -102,14 +102,12 @@ func (m *MockOTPService) GenCryptoCode() (string, error) {
 	return args.String(0), args.Error(1)
 }
 
-func (m *MockOTPService) SaveOTP(phone, code string) error {
-	args := m.Called(phone, code)
-	return args.Error(0)
+func (m *MockOTPService) SaveChallenge(userID int, purpose, destination, code string) error {
+	return m.Called(userID, purpose, destination, code).Error(0)
 }
 
-func (m *MockOTPService) SaveEmailOTP(email, code string) error {
-	args := m.Called(email, code)
-	return args.Error(0)
+func (m *MockOTPService) VerifyChallenge(userID int, purpose, destination, code string) error {
+	return m.Called(userID, purpose, destination, code).Error(0)
 }
 
 func (m *MockOTPService) SendOTP(phone, code string) error {
@@ -118,16 +116,6 @@ func (m *MockOTPService) SendOTP(phone, code string) error {
 }
 
 func (m *MockOTPService) SendEmailOTP(email, code string) error {
-	args := m.Called(email, code)
-	return args.Error(0)
-}
-
-func (m *MockOTPService) VerifyOTP(phone, code string) error {
-	args := m.Called(phone, code)
-	return args.Error(0)
-}
-
-func (m *MockOTPService) VerifyEmailOTP(email, code string) error {
 	args := m.Called(email, code)
 	return args.Error(0)
 }
@@ -151,7 +139,7 @@ func TestEmailOTPRejectsLookalikeDomain(t *testing.T) {
 	assert.NoError(t, auth.GetDB().Create(&account).Error)
 	fake := new(MockOTPService)
 	fake.On("GenCode").Return("123456").Maybe()
-	fake.On("SaveEmailOTP", "member@example.com.evil.test", "123456").Return(nil).Maybe()
+	fake.On("SaveChallenge", mock.Anything, services.OTPEmail, "member@example.com.evil.test", "123456").Return(nil).Maybe()
 	fake.On("SendEmailOTP", "member@example.com.evil.test", "123456").Return(nil).Maybe()
 	handler := handlers.NewOTPHandler(fake, auth, testEmailPolicy(t))
 	router := gin.New()
@@ -184,7 +172,7 @@ func TestSendOTPHandler(t *testing.T) {
 	assert.NoError(t, err)
 
 	mockOTP.On("GenCode").Return("123456")
-	mockOTP.On("SaveOTP", "+1234567890", "123456").Return(nil)
+	mockOTP.On("SaveChallenge", mock.Anything, services.OTPPhone, "+1234567890", "123456").Return(nil)
 	mockOTP.On("SendOTP", "+1234567890", "123456").Return(nil)
 
 	handler := handlers.NewOTPHandler(mockOTP, authSvc, testEmailPolicy(t))
@@ -224,7 +212,7 @@ func TestVerifyOTPHandler(t *testing.T) {
 	err := db.Create(&user).Error
 	assert.NoError(t, err)
 
-	mockOTP.On("VerifyOTP", "+1234567890", "123456").Return(nil)
+	mockOTP.On("VerifyChallenge", mock.Anything, services.OTPPhone, "+1234567890", "123456").Return(nil)
 
 	handler := handlers.NewOTPHandler(mockOTP, authSvc, testEmailPolicy(t))
 
@@ -353,7 +341,7 @@ func TestSendEmailOTPHandler(t *testing.T) {
 	assert.NoError(t, err)
 
 	mockOTP.On("GenCode").Return("123456")
-	mockOTP.On("SaveEmailOTP", "newemail@example.com", "123456").Return(nil)
+	mockOTP.On("SaveChallenge", mock.Anything, services.OTPEmail, "newemail@example.com", "123456").Return(nil)
 	mockOTP.On("SendEmailOTP", "newemail@example.com", "123456").Return(nil)
 
 	handler := handlers.NewOTPHandler(mockOTP, authSvc, testEmailPolicy(t))
@@ -391,7 +379,7 @@ func TestVerifyEmailOTPHandler(t *testing.T) {
 	err := db.Create(&user).Error
 	assert.NoError(t, err)
 
-	mockOTP.On("VerifyEmailOTP", "verify@example.com", "123456").Return(nil)
+	mockOTP.On("VerifyChallenge", mock.Anything, services.OTPEmail, "verify@example.com", "123456").Return(nil)
 
 	handler := handlers.NewOTPHandler(mockOTP, authSvc, testEmailPolicy(t))
 

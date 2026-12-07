@@ -59,7 +59,7 @@ func main() {
 	jwtSvc := services.NewJWTSvc(cfg.JWTSecret, database)
 	authSvc := services.NewAuthSvc(database, jwtSvc)
 	fmt.Println("Creating services...")
-	otpSvc := services.NewOTPSvc(database, cfg.TwilioSID, cfg.TwilioToken, cfg.TwilioPhone)
+	otpSvc := services.NewOTPSvc(database, cfg.TwilioSID, cfg.TwilioToken, cfg.TwilioPhone, cfg.JWTSecret)
 	fmt.Println("OTP service created")
 
 	webSocketSvc := services.NewWebSocketSvc(database)

@@ -86,6 +86,18 @@ type OTP struct {
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
+type OTPChallenge struct {
+	ID                uint
+	UserID            int
+	Purpose           string
+	DestinationDigest []byte `json:"-"`
+	CodeDigest        []byte `json:"-"`
+	Attempts          int
+	ExpiresAt         time.Time
+	UsedAt            *time.Time
+	CreatedAt         time.Time
+}
+
 type EmailVerifyReq struct {
 	Email string `json:"email" binding:"required"`
 }

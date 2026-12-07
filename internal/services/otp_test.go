@@ -9,11 +9,13 @@ import (
 	"mride-backend/internal/testutils"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func setupOTPService(t *testing.T) *services.OTPSvc {
 	db := testutils.SetupTestDB(t, &models.OTP{})
-	return services.NewOTPSvc(db, "testSID", "testToken", "+10000000000")
+	return services.NewOTPSvc(db, "testSID", "testToken", "+10000000000", "fixture-key")
 }
 
 func TestGenCodeFormat(t *testing.T) {
@@ -25,46 +27,52 @@ func TestGenCodeFormat(t *testing.T) {
 	}
 }
 
-func TestSaveAndVerifyOTP(t *testing.T) {
-	otpSvc := setupOTPService(t)
-
-	phone := "+19998887777"
-	code := otpSvc.GenCode()
-
-	err := otpSvc.SaveOTP(phone, code)
-	assert.NoError(t, err)
-
-	err = otpSvc.VerifyOTP(phone, code)
-	assert.NoError(t, err)
-
-	err = otpSvc.VerifyOTP(phone, code)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid OTP")
-}
-
-func TestExpiredOTP(t *testing.T) {
-	db := testutils.SetupTestDB(t, &models.OTP{})
-	otpSvc := services.NewOTPSvc(db, "testSID", "testToken", "+10000000000")
-
-	expired := models.OTP{
-		Phone:     "+19998880000",
-		Code:      "123456",
-		ExpiresAt: time.Now().Add(-1 * time.Minute),
-		Used:      false,
+func TestOTPChallengePolicy(t *testing.T) {
+	db := testutils.SetupTestDB(t, &models.User{}, &models.OTPChallenge{})
+	now := time.Date(2026, time.December, 7, 12, 0, 0, 0, time.UTC)
+	otp := services.NewOTPSvc(db.Session(&gorm.Session{NowFunc: func() time.Time { return now }}), "testSID", "testToken", "+10000000000", "fixture-key")
+	for _, email := range []string{"first@example.test", "second@example.test"} {
+		require.NoError(t, db.Create(&models.User{Email: email}).Error)
 	}
-	err := db.Create(&expired).Error
-	assert.NoError(t, err)
+	const destination = "first@example.test"
+	const code = "123456"
+	issue := func() error { return otp.SaveChallenge(1, services.OTPEmail, destination, code) }
+	verify := func(value string) error { return otp.VerifyChallenge(1, services.OTPEmail, destination, value) }
+	require.NoError(t, issue())
+	var row models.OTPChallenge
+	require.NoError(t, db.First(&row).Error)
+	require.Len(t, row.CodeDigest, 32)
+	require.NotEqual(t, code, string(row.CodeDigest))
+	require.ErrorIs(t, issue(), services.ErrOTPRateLimited)
+	require.Error(t, otp.VerifyChallenge(2, services.OTPEmail, destination, code))
+	require.Error(t, otp.VerifyChallenge(1, services.OTPPhone, destination, code))
+	require.Error(t, otp.VerifyChallenge(1, services.OTPEmail, "second@example.test", code))
+	for range 5 {
+		require.Error(t, verify("000000"))
+	}
+	require.Error(t, verify(code))
 
-	err = otpSvc.VerifyOTP(expired.Phone, expired.Code)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "expired")
+	now = now.Add(time.Minute)
+	const replacement = "654321"
+	require.NoError(t, otp.SaveChallenge(1, services.OTPEmail, destination, replacement))
+	require.Error(t, verify(code))
+	require.NoError(t, verify(replacement))
+	require.Error(t, verify(replacement))
+	for range 3 {
+		now = now.Add(time.Minute)
+		require.NoError(t, issue())
+	}
+	now = now.Add(time.Minute)
+	require.ErrorIs(t, issue(), services.ErrOTPRateLimited)
+	now = now.Add(9 * time.Minute)
+	require.EqualError(t, verify(code), "OTP expired")
 }
 
 func TestSendOTPDryRun(t *testing.T) {
 	t.Skip("Skipping actual Twilio SendOTP test (requires valid credentials)")
 
 	db := testutils.SetupTestDB(t, &models.OTP{})
-	otpSvc := services.NewOTPSvc(db, "testSID", "testToken", "+10000000000")
+	otpSvc := services.NewOTPSvc(db, "testSID", "testToken", "+10000000000", "fixture-key")
 
 	code := "654321"
 	err := otpSvc.SendOTP("+19998880000", code)
@@ -75,46 +83,11 @@ func TestSendEmailOTPDryRun(t *testing.T) {
 	t.Skip("Skipping actual Resend SendEmailOTP test (requires valid API key)")
 
 	db := testutils.SetupTestDB(t, &models.OTP{})
-	otpSvc := services.NewOTPSvc(db, "testSID", "testToken", "+10000000000")
+	otpSvc := services.NewOTPSvc(db, "testSID", "testToken", "+10000000000", "fixture-key")
 
 	code := "654321"
 	err := otpSvc.SendEmailOTP("test@example.com", code)
 	assert.NoError(t, err)
-}
-
-func TestSaveAndVerifyEmailOTP(t *testing.T) {
-	otpSvc := setupOTPService(t)
-
-	email := "test@example.com"
-	code := otpSvc.GenCode()
-
-	err := otpSvc.SaveEmailOTP(email, code)
-	assert.NoError(t, err)
-
-	err = otpSvc.VerifyEmailOTP(email, code)
-	assert.NoError(t, err)
-
-	err = otpSvc.VerifyEmailOTP(email, code)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid OTP")
-}
-
-func TestExpiredEmailOTP(t *testing.T) {
-	db := testutils.SetupTestDB(t, &models.OTP{})
-	otpSvc := services.NewOTPSvc(db, "testSID", "testToken", "+10000000000")
-
-	expired := models.OTP{
-		Email:     "expired@example.com",
-		Code:      "123456",
-		ExpiresAt: time.Now().Add(-1 * time.Minute),
-		Used:      false,
-	}
-	err := db.Create(&expired).Error
-	assert.NoError(t, err)
-
-	err = otpSvc.VerifyEmailOTP(expired.Email, expired.Code)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "expired")
 }
 
 func TestGenCryptoCode(t *testing.T) {

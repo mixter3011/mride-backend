@@ -29,7 +29,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T06 | Institute email and OTP guardrails (T06a–T06d) | [~] | T04 | Exact domains, staging-only test addresses, normalized uniqueness, hardened OTPs, and re-verification |
 | T06a | Configure exact email-domain checks and staging-only exact-address allowlisting on existing auth and OTP routes | [x] | T04 | Tests reject lookalike domains and subdomains, ignore the allowlist in production, and verify that rejected OTP requests never reach the sender |
 | T06b | Enforce unique normalized emails with an additive migration and report legacy non-conforming accounts | [x] | T06a | Case variants cannot register as duplicates. The read-only report lists invalid domains and normalization conflicts without deleting accounts |
-| T06c | Add hashed OTP audit records, 10-minute expiry, five attempts, resend limits, and single-use verification | [ ] | T06a | Fake-clock tests cover expiry, attempts, resend limits, account binding, and replay |
+| T06c | Add hashed OTP audit records, 10-minute expiry, five attempts, resend limits, and single-use verification | [x] | T06a | Fake-clock tests cover expiry, attempts, resend limits, account binding, and replay |
 | T06d | Persist `last_verified_at`, enforce `REVERIFY_DAYS`, and apply the policy to password recovery | [ ] | T06b, T06c | Tests cover re-verification and eligible recovery addresses. Define the password recovery contract because the backend has no reset route |
 | T07 | Upload-only avatars (T07a–T07d) | [~] | T04 | Authenticated upload after OTP verification, validated and processed images, deletion, avatar URLs in user payloads, optional ride gate |
 | T07a | Add reversible avatar metadata storage and return nullable CDN URLs in the profile endpoints | [x] | T04 | `/me` and `/auth/profile` return a nullable `avatar_url` and keep internal storage fields private |
@@ -99,6 +99,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T05b] The PostgreSQL lifecycle enum is internal. Existing ride responses keep the same fields and status values.
 - [T06a] Signup, sign-in, profile email edits, email OTP requests and verification, SMS OTP requests, and phone-change OTP requests enforce the institute email policy. Existing routes return HTTP 403 with the string `error` and `code=email_domain_not_allowed` for ineligible addresses. Flutter can display the existing error message.
 - [T06b] POST `/auth/signup` and PUT `/update/profile` return the existing HTTP 400 `email already registered` error for case variants of another account's address. Existing sign-in credentials use their stored spelling. Breaking? No.
+- [T06c] Email, phone, and phone-change OTPs are account-bound, expire after ten minutes, and allow five failed attempts per code. Send routes can return HTTP 429 with `code=otp_rate_limited`. Users with an in-flight code issued before the migration need to request a fresh code. Request field names and successful responses stay compatible.
 - [T07a] GET `/me` and GET `/auth/profile` add `data.avatar_url` as a CDN URL or `null`. Breaking? No. Flutter can display initials when the field is null.
 - [T09] GET `/rides/nearby` adds `window_hours`, `heading_deg`, `distance_m`, and `is_live=false`. The default window is 24 hours for other drivers' rides. The caller's upcoming rides stay first even outside that window. Results cap at 30, and empty results return `data: []`. Clients that send `If-None-Match` can reuse their stored result on HTTP 304.
 - [T10a] GET and POST `/places/saved`, and GET, PUT, and DELETE `/places/saved/{id}`, manage the signed-in user's saved places. Each write takes a label, address, latitude, and longitude. PUT replaces all four values. The Flutter client can use these routes for saved addresses. Breaking? No.
@@ -268,6 +269,19 @@ go run ./cmd/audit-emails
 
 The command reads `DB_URL`, `ALLOWED_EMAIL_DOMAINS`, `ENV`, and `TEST_EMAIL_ALLOWLIST`. It reports account IDs with an invalid email or a normalization conflict. Migration 000006 preserves those rows and guards new claims. Confirm a fresh PostgreSQL backup using the T01d command before rolling out against the droplet database.
 
+## T06c OTP verification examples
+
+Use the T06a examples with an eligible test account to send codes. Verify the phone and phone-change challenges with:
+
+```sh
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+  --data '{"phone":"+12025550123","code":"123456"}' "${API_BASE_URL}/auth/verify-otp"
+curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+  --data '{"otp":"123456"}' "${API_BASE_URL}/update/phone/confirm-update"
+```
+
+Each OTP purpose accepts one request per minute and five per rolling ten minutes per account. Migration 000007 creates the challenge audit table. Confirm a fresh backup using the T01d command before deploying.
+
 ## T07a profile examples
 
 ```sh
@@ -357,6 +371,13 @@ The join returns HTTP 200 after the seat is reserved. Competing requests for the
 - [T14d] Which screen showed "57w ago", and what timestamp value did the affected response contain? A redacted response containing just the timestamp and field name is sufficient for triage.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-07 — T06c — done
+
+- Migration 000007 adds account-bound OTP challenges with HMAC digests, expiry, attempts, and consumption time. The server serializes issuance and verification on the account row and reads only the latest challenge for each purpose.
+- Updated the OTP service, account and phone-change handlers, startup wiring, tests, and API spec. The fake-clock tests cover cross-account, purpose and destination separation, resend limits, expiry, failed attempts, and replay.
+- Pre-migration codes remain in the legacy table and need to be reissued. Keep the same signing key across processes so they can verify the same challenge.
+- Build, vet, and the race-enabled suite passed with five existing skips. Disposable PostgreSQL verified migration 000007 and its account and attempt constraints.
 
 ### 2026-12-07 — T06b — done
 
