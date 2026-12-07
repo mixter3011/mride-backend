@@ -1,14 +1,27 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 
 	"mride-backend/internal/models"
 	"mride-backend/internal/utils"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+var errEmailAlreadyRegistered = errors.New("email already registered")
+
+func emailWriteError(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" &&
+		(pgErr.ConstraintName == "users_normalized_email_uidx" || pgErr.ConstraintName == "idx_users_email") {
+		return errEmailAlreadyRegistered
+	}
+	return err
+}
 
 type AuthSvc struct {
 	db     *gorm.DB
@@ -28,11 +41,11 @@ func (a *AuthSvc) SignUp(req models.SignUpReq) (*models.AuthResp, error) {
 	}
 
 	var count int64
-	if err := a.db.Model(&models.User{}).Where("email = ?", req.Email).Count(&count).Error; err != nil {
+	if err := a.db.Model(&models.User{}).Where("lower(trim(email)) = lower(trim(?))", req.Email).Count(&count).Error; err != nil {
 		return nil, err
 	}
 	if count > 0 {
-		return nil, fmt.Errorf("email already registered")
+		return nil, errEmailAlreadyRegistered
 	}
 
 	if err := a.db.Model(&models.User{}).Where("phone = ?", req.Phone).Count(&count).Error; err != nil {
@@ -57,7 +70,7 @@ func (a *AuthSvc) SignUp(req models.SignUpReq) (*models.AuthResp, error) {
 	var response *models.AuthResp
 	err = a.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&user).Error; err != nil {
-			return err
+			return emailWriteError(err)
 		}
 		var err error
 		response, err = a.issueSession(tx, user, req.RotateRefresh)
@@ -111,11 +124,14 @@ func (a *AuthSvc) GetUserProfile(id int) (*models.UserProfile, error) {
 func (a *AuthSvc) UpdateProfile(userID int, req models.UpdateProfileReq) error {
 	if req.Email != "" {
 		var count int64
-		if err := a.db.Model(&models.User{}).Where("email = ? AND id != ?", req.Email, userID).Count(&count).Error; err != nil {
+		if err := a.db.Model(&models.User{}).
+			Where("lower(trim(email)) = lower(trim(?)) AND id != ?", req.Email, userID).
+			Where("? <> (SELECT email FROM users WHERE id = ?)", req.Email, userID).
+			Count(&count).Error; err != nil {
 			return err
 		}
 		if count > 0 {
-			return fmt.Errorf("email already registered")
+			return errEmailAlreadyRegistered
 		}
 	}
 
@@ -133,7 +149,7 @@ func (a *AuthSvc) UpdateProfile(userID int, req models.UpdateProfileReq) error {
 		return fmt.Errorf("no fields to update")
 	}
 
-	return a.db.Model(&models.User{}).Where("id = ?", userID).Updates(updates).Error
+	return emailWriteError(a.db.Model(&models.User{}).Where("id = ?", userID).Updates(updates).Error)
 }
 
 func (a *AuthSvc) UpdatePassword(userID int, currentPassword, newPassword string) error {

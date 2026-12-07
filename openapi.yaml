@@ -372,7 +372,7 @@ paths:
         '200':
           description: Account created with data.token, data.refresh_token, and data.user.
         '400':
-          description: Invalid signup details.
+          description: Invalid signup details or an email already registered, including case variants.
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
   /auth/signin:
@@ -436,6 +436,8 @@ paths:
       responses:
         '200':
           description: Profile updated.
+        '400':
+          description: Invalid update or a replacement email already registered to another account.
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '403':

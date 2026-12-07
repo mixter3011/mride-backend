@@ -305,6 +305,47 @@ func TestSignUpAndSignInEndpoints(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, resp.Code)
 }
 
+func TestNormalizedEmailConflicts(t *testing.T) {
+	db := testutils.SetupTestDB(t, &models.User{}, &models.AuthRefreshFamily{}, &models.AuthRefreshToken{})
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	existing := models.User{Email: "Legacy@Example.com"}
+	conflicting := models.User{Email: "legacy@example.com"}
+	other := models.User{Email: "other@example.com"}
+	for _, user := range []*models.User{&existing, &conflicting, &other} {
+		require.NoError(t, db.Create(user).Error)
+	}
+	jwtSvc := services.NewJWTSvc("fixture-signing-key", db)
+	handler := handlers.NewAuthHandler(services.NewAuthSvc(db, jwtSvc), nil, testEmailPolicy(t), services.AvatarURLs{})
+	router := gin.New()
+	router.POST("/auth/signup", handler.SignUp)
+	router.PUT("/update/profile", middleware.AuthMiddleware(jwtSvc), handler.UpdateProfile)
+
+	request := func(method, path, body string, user *models.User) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if user != nil {
+			token, err := jwtSvc.GenToken(int(user.ID), user.Email)
+			require.NoError(t, err)
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		return res
+	}
+	signup := request("POST", "/auth/signup",
+		`{"full_name":"New User","email":"LEGACY@example.com","password":"password123","confirm_password":"password123","phone":"9999991111"}`, nil)
+	update := request("PUT", "/update/profile", `{"email":"LEGACY@example.com"}`, &other)
+	for _, rejected := range []*httptest.ResponseRecorder{signup, update} {
+		require.Equal(t, http.StatusBadRequest, rejected.Code)
+		require.JSONEq(t, `{"error":"email already registered"}`, rejected.Body.String())
+	}
+	unchanged := request("PUT", "/update/profile", `{"full_name":"Legacy User","email":"Legacy@Example.com"}`, &existing)
+	require.Equal(t, http.StatusOK, unchanged.Code, unchanged.Body.String())
+}
+
 func TestLogoutEndpoint(t *testing.T) {
 	router, authSvc := setupRouterAndHandler(t)
 
