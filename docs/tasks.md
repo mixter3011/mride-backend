@@ -48,7 +48,12 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T11b | Add authenticated upload URLs for the private driver-document bucket | [ ] | T11a, T07 | Short-lived upload authorization is scoped to the caller and enforces the 10 MB limit and JPEG, PNG, or PDF content types. Mock-storage tests cover accepted and rejected requests |
 | T11c | Add document number encryption and submission audit storage | [ ] | T11a | Document numbers are encrypted before persistence. Tests cover encryption and rejection of tampered ciphertext. Audit records exclude raw numbers and signed URLs |
 | T11d | Add authenticated document submission with ownership and upload verification | [ ] | T11b, T11c | Submit verifies the caller's uploaded objects, records the submission and audit event atomically, and advances the status to `submitted`. Tests cover cross-account access and confirm that passenger responses and logs omit raw numbers |
-| T12 | Verification v1: OCR sidecar (open-source) -> extract name, number, expiry, plate -> rule checks (format, not expired, name fuzzy-match, RC plate = vehicle plate, duplicate document hash across accounts, blur/screenshot rejection) -> status `needs_review`; admin endpoints to list/approve/reject documents and to remove a user's avatar, behind a feature flag; `VerificationProvider` interface + mock for a paid API later; nightly expiry job with 14/7/1-day reminders | [ ] | T11 | Tests with sample fixtures; provider errors never auto-reject; status label rules from AGENTS.md respected |
+| T12 | Driver verification v1 (T12a–T12e): open-source OCR, rule checks, admin review, and expiry reminders | [~] | T11 | Sample fixture tests cover extraction and rule checks. Provider errors leave submissions pending. A verified label requires admin approval or a real verification provider |
+| T12a | Define the `VerificationProvider` interface and the basic expiry and RC plate assessment | [x] | T11a | Synthetic fixtures cover provider failure, the India expiry day, and plate matching. Assessments expose only an internal review disposition and reason codes |
+| T12b | Implement the open-source OCR sidecar and Go adapter | [ ] | T12a | Local sample fixtures extract name, number, expiry, and plate. Test unreadable input, bounded execution, and provider failure |
+| T12c | Connect OCR and the remaining verification rules to driver submissions | [ ] | T11d, T12b | Check document formats, fuzzy name matching, cross-account duplicate hashes, blur, and screenshots. Persist findings for `needs_review` while keeping OCR-only submissions publicly `submitted`. Provider failures remain eligible for retry |
+| T12d | Add feature-flagged admin endpoints to list, approve, and reject documents and remove avatars | [ ] | T12c, T07c | Tests cover the flag, admin authorization, approval and rejection, and avatar removal |
+| T12e | Add the nightly driver document expiry job | [ ] | T12d | Tests use a fake clock to cover expiry and repeat-safe reminders at 14, 7, and 1 days |
 | T13 | Ride creation gate and passenger view: `POST /rides` returns 403 `driver_not_verified` unless driver is approved and plate matches approved RC; `GET /rides/{id}/driver-verification` returns only the safe summary | [ ] | T12 | IDOR + leakage tests (no images, numbers, DOB, addresses) |
 | T14 | Notifications data model: typed rows, grouping of consecutive unread chat messages, ISO-8601 UTC timestamps, find and fix the cause of "57w ago" values, endpoints (list, read, read-all, unread-count) with `deep_link`; chat list includes route, departure time, role, ride status, unread count, counterpart name and `avatar_url` | [ ] | T04 | Tests; old malformed rows handled |
 | T15 | FCM audit: `device_tokens` table, upsert on register, prune unregistered tokens, remove on logout, credentials from env; document the APNs key upload for the new iOS app and pruning of tokens from `com.example.mride` | [ ] | T04 | Tests with a fake sender; docs note added |
@@ -77,6 +82,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T09] GET `/rides/nearby` adds `window_hours`, `heading_deg`, `distance_m`, and `is_live=false`. The default window is 24 hours for other drivers' rides. The caller's upcoming rides stay first even outside that window. Results cap at 30, and empty results return `data: []`. Clients that send `If-None-Match` can reuse their stored result on HTTP 304.
 - [T10a] GET and POST `/places/saved`, and GET, PUT, and DELETE `/places/saved/{id}`, manage the signed-in user's saved places. Each write takes a label, address, latitude, and longitude. PUT replaces all four values. The Flutter client can use these routes for saved addresses. Breaking? No.
 - [T11a] GET `/driver/status` returns the signed-in account's `data.status`. Accounts without a driver profile receive `not_started`. Breaking? No. Flutter can read it with the existing access token.
+- [T12a] Verification assessment is an internal backend package.
 
 ## T01a probe examples
 
@@ -278,6 +284,13 @@ Expect HTTP 200 with `data.status` set to `not_started` for an account without a
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-07 — T12a — done
+
+- Added the provider interface and assessment in `internal/verification`. Successful extraction yields internal `needs_review` with reason codes for unreadable expiry, expiry in the past, or an unreadable or mismatched RC plate. The printed expiry date is valid through the end of that day in India.
+- The assessment returns a pending `submitted` disposition and a generic error when extraction fails. Synthetic fixtures cover provider failure, expiry at local midnight, plate matching, and routing to manual review.
+- Build, vet, focused tests, and the full race-enabled suite passed with five existing test skips.
+- T12b–T12e cover the OCR adapter, submission integration and remaining rules, admin endpoints, and reminders. Submission integration depends on T11d for the authorized document source. Use the internal assessment for the review queue and preserve `submitted` as the public status for OCR-only results.
 
 ### 2026-12-07 — T11a — done
 
