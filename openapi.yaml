@@ -14,6 +14,38 @@ x-request-policy:
     response:
       $ref: '#/components/responses/AuthRateLimited'
 paths:
+  /places/settings:
+    get:
+      summary: Get the caller's home and work saved places
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/PlaceSettings'
+        '401':
+          $ref: '#/components/responses/AuthFailure'
+    put:
+      summary: Replace the caller's home and work saved-place references
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                home_place_id: {type: integer, format: int64, minimum: 1, nullable: true}
+                work_place_id: {type: integer, format: int64, minimum: 1, nullable: true}
+      responses:
+        '200':
+          $ref: '#/components/responses/PlaceSettings'
+        '400':
+          description: Invalid saved-place reference.
+        '401':
+          $ref: '#/components/responses/AuthFailure'
+        '404':
+          description: A referenced saved place was not found for the caller.
   /places/recent:
     get:
       summary: List distinct pickup and destination points from the caller's rides
@@ -940,6 +972,23 @@ components:
       description: Send 1 when the client can persist a new refresh token. Rotation remains enabled for that session.
       schema: {type: string, enum: ['1']}
   responses:
+    PlaceSettings:
+      description: Home and work places resolved from the caller's current saved places.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [message, data]
+            properties:
+              message: {type: string}
+              data:
+                type: object
+                required: [home, work]
+                properties:
+                  home:
+                    description: A saved place, or null.
+                  work:
+                    description: A saved place, or null.
     SavedPlaceCreated:
       description: Saved place created.
       headers:

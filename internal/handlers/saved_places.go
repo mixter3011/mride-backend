@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -22,6 +23,33 @@ func RegisterSavedPlaces(protected *gin.RouterGroup, service *services.SavedPlac
 	protected.GET("/places/saved/:id", handler.get)
 	protected.PUT("/places/saved/:id", handler.update)
 	protected.DELETE("/places/saved/:id", handler.delete)
+	protected.GET("/places/settings", handler.getSettings)
+	protected.PUT("/places/settings", handler.putSettings)
+}
+
+func (h savedPlacesHandler) getSettings(c *gin.Context) {
+	settings, err := h.service.GetSettings(c.Request.Context(), uint(c.GetInt("user_id")))
+	if writeSavedPlaceError(c, err) {
+		return
+	}
+	utils.SuccJSON(c, "Place settings retrieved successfully", settings)
+}
+
+func (h savedPlacesHandler) putSettings(c *gin.Context) {
+	var input *models.UserPlaceSettings
+	if c.ShouldBindJSON(&input) != nil || input == nil || !validSettingsID(input.HomePlaceID) || !validSettingsID(input.WorkPlaceID) {
+		savedPlaceError(c, http.StatusBadRequest, "invalid_place_settings", "Use positive saved-place IDs or null")
+		return
+	}
+	settings, err := h.service.SaveSettings(c.Request.Context(), uint(c.GetInt("user_id")), *input)
+	if writeSavedPlaceError(c, err) {
+		return
+	}
+	utils.SuccJSON(c, "Place settings updated successfully", settings)
+}
+
+func validSettingsID(id *uint) bool {
+	return id == nil || (*id > 0 && uint64(*id) <= math.MaxInt64)
 }
 
 type savedPlacesHandler struct {

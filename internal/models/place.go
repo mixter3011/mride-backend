@@ -16,3 +16,14 @@ type SavedPlace struct {
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
+
+type UserPlaceSettings struct {
+	UserID      uint  `gorm:"primaryKey;autoIncrement:false" json:"-"`
+	HomePlaceID *uint `json:"home_place_id"`
+	WorkPlaceID *uint `json:"work_place_id"`
+}
+
+type PlaceSettingsView struct {
+	Home *SavedPlace `json:"home"`
+	Work *SavedPlace `json:"work"`
+}

@@ -23,10 +23,8 @@ func (r *RideSvc) RecentPlaces(ctx context.Context, userID int, limit int) ([]mo
 	places := make([]models.PlacePoint, 0, limit)
 	seen := make(map[models.PlacePoint]struct{}, limit)
 	for _, ride := range rides {
-		for _, point := range []models.PlacePoint{
-			{Address: strings.TrimSpace(ride.FromLocation), Latitude: ride.FromLatitude, Longitude: ride.FromLongitude},
-			{Address: strings.TrimSpace(ride.ToLocation), Latitude: ride.ToLatitude, Longitude: ride.ToLongitude},
-		} {
+		for _, point := range []models.PlacePoint{ride.PickupPoint(), ride.DestinationPoint()} {
+			point.Address = strings.TrimSpace(point.Address)
 			if point.Address == "" || !(point.Latitude >= -90 && point.Latitude <= 90 && point.Longitude >= -180 && point.Longitude <= 180) {
 				continue
 			}
