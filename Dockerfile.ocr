@@ -1,0 +1,15 @@
+FROM golang:1.24-bookworm AS builder
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY internal/verification ./internal/verification
+COPY cmd/driver-ocr ./cmd/driver-ocr
+RUN CGO_ENABLED=0 go build -trimpath -o /driver-ocr ./cmd/driver-ocr
+
+FROM debian:bookworm-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng poppler-utils fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /driver-ocr /usr/local/bin/driver-ocr
+ENV OMP_THREAD_LIMIT=1
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/driver-ocr"]

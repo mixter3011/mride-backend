@@ -1,0 +1,21 @@
+services:
+  driver-ocr:
+    build:
+      context: .
+      dockerfile: Dockerfile.ocr
+    restart: unless-stopped
+    environment:
+      DRIVER_OCR_LISTEN_ADDR: ":8081"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 32
+    networks:
+      - driver_ocr
+
+networks:
+  driver_ocr:
+    internal: true

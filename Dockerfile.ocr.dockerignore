@@ -1,0 +1,9 @@
+**
+!go.mod
+!go.sum
+!internal/
+!internal/verification/
+!internal/verification/*.go
+!cmd/
+!cmd/driver-ocr/
+!cmd/driver-ocr/*.go

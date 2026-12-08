@@ -27,7 +27,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T11c | Add document number encryption and submission audit storage | [x] | T11a | Document numbers are encrypted before persistence. Tests cover encryption and rejection of tampered ciphertext. Audit records exclude raw numbers and signed URLs |
 | T11d | Add authenticated document submission with ownership and upload verification | [x] | T11b, T11c | Submit verifies the caller's uploaded objects, records the submission and audit event atomically, and advances the status to `submitted`. Tests cover cross-account access and confirm that passenger responses and logs omit raw numbers |
 | T12 | Driver verification v1 (T12a–T12e): open-source OCR, rule checks, admin review, and expiry reminders | [~] | T11 | Sample fixture tests cover extraction and rule checks. Provider errors leave submissions pending. A verified label requires admin approval or a real verification provider |
-| T12b | Implement the open-source OCR sidecar and Go adapter | [ ] | T12a | Local sample fixtures extract name, number, expiry, and plate. Test unreadable input, bounded execution, and provider failure |
+| T12b | Implement the open-source OCR sidecar and Go adapter | [x] | T12a | Local sample fixtures extract name, number, expiry, and plate. Test unreadable input, bounded execution, and provider failure |
 | T12c | Connect OCR and the remaining verification rules to driver submissions | [ ] | T11d, T12b | Check document formats, fuzzy name matching, cross-account duplicate hashes, blur, and screenshots. Persist findings for `needs_review` while keeping OCR-only submissions publicly `submitted`. Provider failures remain eligible for retry |
 | T12d | Add feature-flagged admin endpoints to list, approve, and reject documents and remove avatars | [ ] | T12c, T07c | Tests cover the flag, admin authorization, approval and rejection, and avatar removal |
 | T12e | Add the nightly driver document expiry job | [ ] | T12d | Tests use a fake clock to cover expiry and repeat-safe reminders at 14, 7, and 1 days |
@@ -103,6 +103,8 @@ Full criteria, curl examples, and rollout notes are in [the completed-task archi
 Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
 
 ## Client contract changes (agent appends as it goes)
+
+- T12b adds an internal OCR contract for the Go verification adapter. The private sidecar accepts `POST /extract` with an image or PDF body, `Content-Type`, and `X-Document-Kind`. It returns the recognized name, number, expiry date, and plate where available. Evidence is used for manual review. Unreadable fields may be empty. The adapter reports provider failures as `verification provider unavailable`.
 
 - T11d adds `POST /driver/documents/submit`. Submit one to three distinct document kinds with their upload IDs and document numbers before the forms expire. Registration and insurance also require either a caller-owned `vehicle_id` or new `vehicle` details. Success returns a submission ID, `status: submitted`, and the vehicle ID if applicable. Unavailable upload IDs return 404, including expired and already-used IDs. Missing files or MIME and size mismatches return 422. `GET /driver/status` returns the current account-wide status.
 
@@ -222,6 +224,20 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Operator actions
 
+- T12b provides a standalone OCR Compose service on an isolated Docker network. For local verification, run the fixture tests with Tesseract, its English data, and Poppler's `pdftoppm` on `PATH`. The worker processes one document at a time, accepts up to 10 MiB, and gives extraction up to 15 seconds. PDFs use the first page and images use English OCR. [Tesseract CLI](https://tesseract-ocr.github.io/tessdoc/Command-Line-Usage), [Poppler rendering options](https://manpages.debian.org/bookworm/poppler-utils/pdftoppm.1.en.html).
+
+  ```sh
+  go test -race ./internal/verification -run '^TestOCR' -v
+  docker compose --env-file /dev/null -p mride-ocr -f docker-compose.ocr.yml up -d --build driver-ocr
+  ```
+
+  To exercise the internal endpoint on loopback, run `go run ./cmd/driver-ocr` in one terminal and send a synthetic fixture from another.
+
+  ```sh
+  curl -i -H 'Content-Type: image/png' -H 'X-Document-Kind: driving_licence' \
+    --data-binary @synthetic-licence.png http://127.0.0.1:8081/extract
+  ```
+
 - For T11d, enable submission by setting both `DRIVER_DOCUMENTS_S3_BUCKET` and `DRIVER_DOCUMENT_ENCRYPTION_KEY`. Extend the API IAM policy with `s3:GetObject` for `driver-document-uploads/` and `s3:PutObject` and `s3:DeleteObject` for `driver-documents/`. Keep both prefixes private. Use an S3 lifecycle expiry for the temporary `driver-document-uploads/` prefix, with retention greater than the five-minute form lifetime. Follow the linked backup instructions before recreating the API so startup can apply migration `000013`.
 
   ```sh
@@ -288,6 +304,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T14d] Which JSON field and raw timestamp did the affected Notifications item use for "57w ago"? Please provide the redacted field and value, plus the Flutter parsing and formatting expression if available. The reported Oct 23–28 dates are consistent with 57 full weeks on Dec 2, 2026 if the rows date to 2025. The actual item and parser are unverified.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-09 — T12b — done
+
+- Added the isolated OCR sidecar and Go adapter. Real Tesseract and Poppler passed synthetic JPEG, PNG, and PDF extraction. Build, vet, race tests, and the static Linux cross-build passed.
+- T12b checkpoint complete. See Operator actions for the local fixtures and isolated Compose service.
+- Compose isolation was verified from the rendered configuration. The local Docker daemon was unavailable for a container smoke test.
 
 ### 2026-12-09 — T11d — done
 
