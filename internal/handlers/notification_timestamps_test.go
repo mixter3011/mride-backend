@@ -130,3 +130,77 @@ func TestNotificationMetadataAndAccountScope(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
 }
+
+func TestGroupedChatNotifications(t *testing.T) {
+	db := testutils.SetupTestDB(t, &models.Notification{})
+	conn, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	svc := services.NewNotificationSvc(db, nil)
+	// Insert oldest first. The newest pair groups across a raw page boundary.
+	ride := json.RawMessage(`{"ride_id":8,"conversation_kind":"ride"}`)
+	subscription := json.RawMessage(`{"ride_id":8,"conversation_kind":"subscription"}`)
+	otherRide := json.RawMessage(`{"ride_id":9,"conversation_kind":"ride"}`)
+	fixtures := []models.Notification{
+		{Type: "chat_message", Data: ride},
+		{Type: "ride_started", Data: ride},
+		{Type: "chat_message", Data: ride},
+		{Type: "chat_message", Data: ride, Read: true},
+		{Type: "chat_message", Data: ride},
+		{Type: "chat_message", Data: subscription},
+		{Type: "chat_message", Data: otherRide},
+		{Type: "chat_message", Data: ride},
+		{Type: "chat_message", Data: ride},
+	}
+	now := time.Now().UTC()
+	for i := range fixtures {
+		fixtures[i].UserID = 1
+		fixtures[i].CreatedAt = now.Add(time.Duration(i) * time.Second)
+		require.NoError(t, db.Create(&fixtures[i]).Error)
+	}
+	jwt := services.NewJWTSvc("fixture-signing-key", db)
+	token, err := jwt.GenToken(1, "fixture@example.test")
+	require.NoError(t, err)
+	router := gin.New()
+	group := router.Group("/notifications", middleware.AuthMiddleware(jwt))
+	h := NewNotificationHandler(svc)
+	group.GET("", h.GetNotifications)
+	group.PUT("/:id/read", h.MarkAsRead)
+	group.PUT("/read-all", h.MarkAllAsRead)
+	group.GET("/unread-count", h.GetUnreadCount)
+	call := func(method, path string) []byte {
+		t.Helper()
+		req := httptest.NewRequest(method, "/notifications"+path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+		return res.Body.Bytes()
+	}
+	fetch := func(query string) models.NotificationsResp {
+		t.Helper()
+		var envelope struct{ Data models.NotificationsResp }
+		require.NoError(t, json.Unmarshal(call("GET", query), &envelope))
+		return envelope.Data
+	}
+	all := fetch("?group_chat=true")
+	require.Len(t, all.Notifications, 8)
+	require.Equal(t, 8, all.UnreadCount)
+	require.Equal(t, []uint{fixtures[8].ID, fixtures[7].ID}, all.Notifications[0].GroupedIDs)
+	for i, item := range all.Notifications[1:] {
+		require.Empty(t, item.GroupedIDs)
+		require.Equal(t, fixtures[6-i].ID, item.ID)
+	}
+	page := fetch("?group_chat=true&limit=1")
+	require.Equal(t, all.Notifications[:1], page.Notifications)
+	page = fetch("?group_chat=true&limit=1&offset=1")
+	require.Equal(t, all.Notifications[1:2], page.Notifications)
+	require.Len(t, fetch("").Notifications, 9)
+	call("PUT", fmt.Sprintf("/%d/read", fixtures[8].ID))
+	all = fetch("?group_chat=true")
+	require.Len(t, all.Notifications, 9)
+	require.Equal(t, 7, all.UnreadCount)
+	require.Contains(t, string(call("GET", "/unread-count")), `"unread_count":7`)
+	call("PUT", "/read-all")
+	require.Zero(t, fetch("?group_chat=true").UnreadCount)
+}

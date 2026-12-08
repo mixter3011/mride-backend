@@ -184,8 +184,6 @@ func (n *NotificationSvc) GetUserNotifications(userID uint, limit, offset int) (
 
 	items := make([]models.NotificationListItem, 0, len(notifications))
 	for _, notification := range notifications {
-		notification.CreatedAt = notification.CreatedAt.UTC()
-		notification.UpdatedAt = notification.UpdatedAt.UTC()
 		items = append(items, notificationListItem(notification))
 	}
 

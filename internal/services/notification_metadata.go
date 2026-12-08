@@ -8,6 +8,8 @@ import (
 )
 
 func notificationListItem(notification models.Notification) models.NotificationListItem {
+	notification.CreatedAt = notification.CreatedAt.UTC()
+	notification.UpdatedAt = notification.UpdatedAt.UTC()
 	item := models.NotificationListItem{
 		Notification: notification, TimestampUnknown: notification.CreatedAt.IsZero(),
 	}

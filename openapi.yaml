@@ -343,6 +343,10 @@ paths:
       security:
         - bearerAuth: []
       parameters:
+        - name: group_chat
+          in: query
+          schema: {type: boolean, default: false}
+          description: Group consecutive unread chat notifications for the same identified conversation. Pagination counts displayed items.
         - name: limit
           in: query
           schema: {type: integer, default: 20}
@@ -363,7 +367,7 @@ paths:
                     type: object
                     required: [notifications, unread_count]
                     properties:
-                      unread_count: {type: integer, minimum: 0}
+                      unread_count: {type: integer, minimum: 0, description: Total individual unread notifications.}
                       notifications:
                         type: array
                         items:
@@ -389,6 +393,10 @@ paths:
                             deep_link:
                               type: string
                               description: Relative app navigation target. Omitted when the destination cannot be identified.
+                            grouped_ids:
+                              type: array
+                              items: {type: integer, format: int64}
+                              description: IDs of all members in a grouped item, newest first and including the displayed ID.
                             read: {type: boolean}
                             created_at: {type: string, format: date-time, description: UTC creation time.}
                             updated_at: {type: string, format: date-time, description: UTC update time.}

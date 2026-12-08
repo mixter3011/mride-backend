@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"mride-backend/internal/models"
 	"mride-backend/internal/services"
 	"mride-backend/internal/utils"
 
@@ -30,7 +31,13 @@ func (h *NotificationHandler) GetNotifications(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
 
-	resp, err := h.notificationSvc.GetUserNotifications(uint(userID.(int)), limit, offset)
+	var resp *models.NotificationsResp
+	var err error
+	if c.Query("group_chat") == "true" {
+		resp, err = h.notificationSvc.GetGroupedNotifications(c.Request.Context(), uint(userID.(int)), limit, offset)
+	} else {
+		resp, err = h.notificationSvc.GetUserNotifications(uint(userID.(int)), limit, offset)
+	}
 	if err != nil {
 		utils.ErrJSON(c, http.StatusInternalServerError, "Failed to fetch notifications")
 		return

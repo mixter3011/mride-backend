@@ -38,6 +38,7 @@ type NotificationListItem struct {
 	Metadata         *NotificationMetadata `json:"metadata,omitempty"`
 	DeepLink         string                `json:"deep_link,omitempty"`
 	TimestampUnknown bool                  `json:"timestamp_unknown,omitempty"`
+	GroupedIDs       []uint                `json:"grouped_ids,omitempty"`
 }
 
 type NotificationsResp struct {
