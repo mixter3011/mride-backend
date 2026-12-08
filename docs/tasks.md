@@ -233,6 +233,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Handoff notes (newest first; one entry per session)
 
+### 2026-12-08 — T10c — done
+
+- Reverified recent pickup and destination points from the caller’s authorized rides. Focused tests, build, vet, and the full race suite passed.
+- Next requested task is T10d.
+- Kept the original pre-T10c tag.
+
 ### 2026-12-08 — T10b — done
 
 - Reverified the configured campus address and coordinates. Focused tests, build, vet, and the full race suite passed.
