@@ -49,7 +49,7 @@ func (s avatarFixtureStore) DeleteAvatarObject(_ context.Context, key string) er
 }
 
 func TestAvatarPublicationAndCleanup(t *testing.T) {
-	db := testutils.SetupTestDB(t, &models.UploadIntent{})
+	db := testutils.SetupTestDB(t, &models.UploadIntent{}, &models.AccountEmailVerification{})
 	require.NoError(t, db.Table("users").AutoMigrate(&models.UserProfile{}))
 	dbConn, err := db.DB()
 	require.NoError(t, err)
@@ -90,6 +90,12 @@ func TestAvatarPublicationAndCleanup(t *testing.T) {
 		require.Equal(t, want, res.Code, res.Body.String())
 	}
 	body := `{"upload_id":"` + uploadID + `"}`
+	call("POST", "/me/avatar/confirm", body, owner, http.StatusForbidden)
+	for _, user := range []models.User{owner, other} {
+		require.NoError(t, db.Create(&models.AccountEmailVerification{
+			UserID: int(user.ID), Email: user.Email, LastVerifiedAt: now,
+		}).Error)
+	}
 	call("POST", "/me/avatar/confirm", body, other, http.StatusNotFound)
 	store.data[stageKey] = make([]byte, pngData.Len())
 	call("POST", "/me/avatar/confirm", body, owner, http.StatusBadRequest)

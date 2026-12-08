@@ -20,12 +20,21 @@ func storeEmailVerification(tx *gorm.DB, userID int, email string, now time.Time
 	}).Error
 }
 
+// HasRecentEmailVerification checks the current account email. A zero cutoff
+// accepts a verification of any age.
 func (a *AuthSvc) HasRecentEmailVerification(ctx context.Context, userID int, cutoff time.Time) (bool, error) {
-	var count int64
-	err := a.db.WithContext(ctx).Model(&models.AccountEmailVerification{}).
+	return hasEmailVerification(a.db.WithContext(ctx), userID, cutoff)
+}
+
+func hasEmailVerification(db *gorm.DB, userID int, cutoff time.Time) (bool, error) {
+	query := db.Model(&models.AccountEmailVerification{}).
 		Joins("JOIN users ON users.id = account_email_verifications.user_id").
-		Where("users.id = ? AND account_email_verifications.email = lower(trim(users.email)) AND last_verified_at > ?", userID, cutoff).
-		Count(&count).Error
+		Where("users.id = ? AND account_email_verifications.email = lower(trim(users.email))", userID)
+	if !cutoff.IsZero() {
+		query = query.Where("last_verified_at > ?", cutoff)
+	}
+	var count int64
+	err := query.Count(&count).Error
 	return count > 0, err
 }
 

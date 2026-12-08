@@ -18,7 +18,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | ID | Task | Status | Depends on | Acceptance criteria |
 |---|---|---|---|---|
 | T01e | Let `TRUSTED_PROXY_IPS` accept the Traefik network CIDR, or pin Traefik's IP in compose | [x] | T01b | Test with a CIDR; the auth rate limiter keys on the real client IP, not the proxy IP |
-| T06e | `email_verified` gate: still issue sessions for compatibility, but unverified accounts cannot join/create rides or upload photos; `/me` returns `email_verified`; operator-run SQL script grandfathers existing allowed-domain users | [ ] | T06c, T06d | Tests for each blocked route; the script is read-only until the operator runs it |
+| T06e | `email_verified` gate: still issue sessions for compatibility, but unverified accounts cannot join/create rides or upload photos; `/me` returns `email_verified`; operator-run SQL script grandfathers existing allowed-domain users | [x] | T06c, T06d | Tests for each blocked route; the script is read-only until the operator runs it |
 | T07 | Upload-only avatars (T07a–T07d) | [~] | T04 | Authenticated upload after OTP verification, validated and processed images, deletion, avatar URLs in user payloads, optional ride gate |
 | T07d | Return the CDN URL in remaining user payloads and add optional `AVATAR_REQUIRED` ride gate | [ ] | T07c | Chat lists, ride cards, passengers, and remaining user payloads include `avatar_url`. When enabled, missing photos return 403 `avatar_required` on join and create. The flag defaults to false |
 | T08 | ON HOLD: Google-based avatar sources (Workspace directory via service account, Google ID-token import, Gravatar). Waiting for the university to approve domain-wide delegation. Do not start. | [-] | T07 | — |
@@ -103,6 +103,23 @@ Full criteria, curl examples, and rollout notes are in [the completed-task archi
 Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
 
 ## Client contract changes (agent appends as it goes)
+
+- T06e adds `data.email_verified` to `GET /me`. It indicates that the current address has a verification record. When `REVERIFY_DAYS` is positive, an older record may still require a fresh OTP.
+- T06e returns HTTP 403 with `error.code=email_verification_required` on ride creation, ride joining, avatar upload authorization, and avatar confirmation until the account verifies its current email. Signup and sign-in still issue sessions. On this error, use the existing email OTP flow and retry the action. [Email OTP request and confirmation examples](archive/tasks-done.md#t06c-otp-verification-examples).
+
+  T06e requests using a signed-in fixture account. Set `DEPARTURE_TIME` to a future UTC timestamp, `RIDE_ID` to another user's joinable ride, and `UPLOAD_ID` to the caller's upload.
+
+  ```sh
+  curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/me"
+  curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+    --data "{\"car_number\":\"ABC123\",\"car_model\":\"Fixture\",\"passenger_count\":1,\"from_location\":\"Campus\",\"to_location\":\"Station\",\"departure_time\":\"${DEPARTURE_TIME}\"}" \
+    "${API_BASE_URL}/ride/create"
+  curl -i -X POST -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/ride/${RIDE_ID}/join"
+  curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+    --data '{"content_type":"image/png","size_bytes":100}' "${API_BASE_URL}/me/avatar/upload-url"
+  curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+    --data "{\"upload_id\":\"${UPLOAD_ID}\"}" "${API_BASE_URL}/me/avatar/confirm"
+  ```
 <!-- Format: [T##] METHOD /path — what changed — breaking? yes/no — what the Flutter app must do -->
 
 - [T01a] GET/HEAD `/healthz`, `/readyz` — added unauthenticated probes for process liveness and database readiness — breaking? no — no Flutter change is required.
@@ -142,6 +159,34 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Operator actions
 
+- For T06e, run the SQL from the production repository checkout before enabling the new API build. The production database needs startup migration `000008` from T06d. If the table is missing, roll out T06d using the existing backup and rollout instructions before continuing. Export the deployed API's `ALLOWED_EMAIL_DOMAINS` in your shell and keep the same UTC cutoff across preview and all apply batches.
+
+  ```sh
+  export MRIDE_EXISTING_USERS_BEFORE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  : "${ALLOWED_EMAIL_DOMAINS:?Set this to the deployed API allowlist}"
+  backup="mride-$(date +%Y%m%d-%H%M%S).dump"
+  docker compose -f docker-compose.prod.yml exec -T postgres sh -c \
+    'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$backup"
+  docker compose -f docker-compose.prod.yml exec -T postgres pg_restore -l < "$backup"
+
+  grandfather_email() {
+    docker compose -f docker-compose.prod.yml exec -T postgres sh -c \
+      'exec psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"' psql \
+      -v allowed_email_domains="$ALLOWED_EMAIL_DOMAINS" -v before="$MRIDE_EXISTING_USERS_BEFORE" \
+      "$@" < scripts/grandfather-email-verification.sql
+  }
+  grandfather_email
+  ```
+
+  After confirming the fresh backup and reviewing the read-only count, apply in batches of up to 1,000. Run the preview again after each batch. When it reports zero remaining accounts, recreate the API. The script preserves existing verification timestamps.
+
+  ```sh
+  grandfather_email -v apply=true
+  grandfather_email
+  # Run once the preview returns zero.
+  docker compose -f docker-compose.prod.yml up -d --build app
+  ```
+
 - For T18b, configure the separate staging hostname and credentials, verify the Compose configuration, then check `/healthz` and `/readyz` after startup. The exact commands and staging backup procedure are in [the staging runbook](staging.md).
 - Follow the [production backup and rollout instructions](archive/tasks-done.md#t01d-request-policy-examples) before rebuilding the API. The archive also contains the [Firebase/APNs setup](archive/tasks-done.md#t15d-firebase-and-apns-rollout).
 - For T01e, run `docker network inspect traefik --format '{{range .IPAM.Config}}{{println .Subnet}}{{end}}'` on the droplet. Set `TRUSTED_PROXY_IPS` to that CIDR only if every peer on the subnet is trusted. On a shared network with other peers, use Traefik's exact IP. After verifying the database backup, recreate the API with `docker compose -f docker-compose.prod.yml up -d --build app`.
@@ -156,6 +201,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T14d] Which screen showed "57w ago", and what timestamp value did the affected response contain? A redacted response containing just the timestamp and field name is sufficient for triage. **Screen and dates provided.** The timestamp field and raw value still need confirmation.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-08 — T06e — done
+
+- Added the current-email gate to ride creation, joining, and avatar uploads, plus the /me flag. The regression reproduced the backend gap. Focused tests, build, vet, the full race suite, OpenAPI references, and the disposable PostgreSQL script checks passed.
+- Requested batch complete. See Operator actions for the read-only preview, batched apply, and API rollout.
+- No open question. Production data and deployment were untouched.
 
 ### 2026-12-08 — T06d — done
 

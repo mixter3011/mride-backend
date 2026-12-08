@@ -118,10 +118,12 @@ paths:
           description: Invalid upload ID, size, or image.
         '401':
           $ref: '#/components/responses/AuthFailure'
+        '403':
+          $ref: '#/components/responses/EmailVerificationRequired'
         '404':
           description: Upload is missing, expired, or belongs to another account.
         '503':
-          description: Avatar publication temporarily unavailable.
+          description: Email verification or avatar publication is temporarily unavailable.
   /me/avatar:
     delete:
       summary: Remove the caller's avatar
@@ -173,11 +175,42 @@ paths:
         '401':
           $ref: '#/components/responses/AuthFailure'
         '403':
-          description: Verify the account's email first.
+          $ref: '#/components/responses/EmailVerificationRequired'
         '429':
           description: Avatar upload issuance limit reached.
         '503':
-          description: Upload authorization temporarily unavailable.
+          description: Email verification or upload authorization is temporarily unavailable.
+  /ride/create:
+    post:
+      summary: Create a ride
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [car_number, car_model, passenger_count, from_location, to_location, departure_time]
+              properties:
+                car_number: {type: string, minLength: 1, maxLength: 20}
+                car_model: {type: string, minLength: 1, maxLength: 50}
+                passenger_count: {type: integer, minimum: 1, maximum: 8}
+                price: {type: number, nullable: true}
+                from_location: {type: string, minLength: 3, maxLength: 255}
+                to_location: {type: string, minLength: 3, maxLength: 255}
+                departure_time: {type: string, format: date-time}
+      responses:
+        '200':
+          description: Ride created. The data field contains the ride and driver details.
+        '400':
+          description: Invalid ride details or the ride could not be created.
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '403':
+          $ref: '#/components/responses/EmailVerificationRequired'
+        '503':
+          $ref: '#/components/responses/EmailVerificationUnavailable'
   /ride/{id}/join:
     post:
       summary: Reserve a seat on a ride
@@ -213,6 +246,10 @@ paths:
                   error: {type: string, example: no available seats}
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
+        '403':
+          $ref: '#/components/responses/EmailVerificationRequired'
+        '503':
+          $ref: '#/components/responses/EmailVerificationUnavailable'
   /push/register:
     post:
       summary: Register or refresh a push device token
@@ -506,6 +543,7 @@ paths:
   /me:
     get:
       summary: Retrieve the currently signed-in user
+      description: data.email_verified reports whether the current account email has a verification record.
       security:
         - bearerAuth: []
       responses:
@@ -515,6 +553,8 @@ paths:
           $ref: '#/components/responses/AuthFailure'
         '404':
           description: The user no longer exists.
+        '503':
+          $ref: '#/components/responses/EmailVerificationUnavailable'
   /auth/profile:
     get:
       summary: Retrieve the authenticated user's profile
@@ -1023,6 +1063,25 @@ components:
                     format: uri
                     nullable: true
                     description: Published avatar URL on the configured CDN. Null indicates that the client should display initials.
+                  email_verified:
+                    type: boolean
+                    description: Present on GET /me. The configured re-verification period can still require a fresh OTP.
+    EmailVerificationRequired:
+      description: The current account email must be verified or re-verified before this action.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RequestPolicyError'
+          example:
+            error: {code: email_verification_required, message: Verify your institute email address to continue}
+    EmailVerificationUnavailable:
+      description: The API could not check email verification.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RequestPolicyError'
+          example:
+            error: {code: verification_unavailable, message: Email verification temporarily unavailable}
     EmailDomainNotAllowed:
       description: The request or account email does not meet the institute email policy.
       content:

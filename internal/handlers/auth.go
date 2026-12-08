@@ -3,6 +3,7 @@ package handlers
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"mride-backend/internal/middleware"
 	"mride-backend/internal/models"
@@ -92,10 +93,22 @@ func (h *AuthHandler) GetProfile(c *gin.Context) {
 		return
 	}
 
+	var emailVerified *bool
+	if c.FullPath() == "/me" {
+		verified, err := h.authSvc.HasRecentEmailVerification(c.Request.Context(), userID.(int), time.Time{})
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{
+				"code": "verification_unavailable", "message": "Email verification temporarily unavailable",
+			}})
+			return
+		}
+		emailVerified = &verified
+	}
 	utils.SuccJSON(c, "Profile retrieved successfully", struct {
 		*models.User
-		AvatarURL *string `json:"avatar_url"`
-	}{User: &profile.User, AvatarURL: h.avatarURLs.ForUser(*profile)})
+		AvatarURL     *string `json:"avatar_url"`
+		EmailVerified *bool   `json:"email_verified,omitempty"`
+	}{User: &profile.User, AvatarURL: h.avatarURLs.ForUser(*profile), EmailVerified: emailVerified})
 }
 
 func (h *AuthHandler) UpdateProfile(c *gin.Context) {

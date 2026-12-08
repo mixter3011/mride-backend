@@ -54,6 +54,13 @@ func (a *AvatarPublisher) Confirm(ctx context.Context, userID int, uploadID uuid
 		if err != nil {
 			return err
 		}
+		verified, err := hasEmailVerification(tx, userID, time.Time{})
+		if err != nil {
+			return err
+		}
+		if !verified {
+			return ErrUploadNeedsVerification
+		}
 		var upload models.UploadIntent
 		err = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("id = ? AND user_id = ? AND kind = ?", uploadID.String(), userID, avatarUpload).Take(&upload).Error

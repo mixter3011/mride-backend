@@ -62,6 +62,8 @@ func RegisterAvatarPublication(protected *gin.RouterGroup, publisher *services.A
 		}
 		url, err := publisher.Confirm(c.Request.Context(), c.GetInt("user_id"), uploadID)
 		switch {
+		case errors.Is(err, services.ErrUploadNeedsVerification):
+			avatarUploadError(c, http.StatusForbidden, "email_verification_required", err.Error())
 		case errors.Is(err, services.ErrAvatarUploadMissing):
 			avatarUploadError(c, http.StatusNotFound, "avatar_upload_not_found", "Upload not found")
 		case errors.Is(err, services.ErrInvalidAvatarObject):

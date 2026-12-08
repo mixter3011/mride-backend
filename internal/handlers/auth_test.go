@@ -28,7 +28,7 @@ import (
 )
 
 func TestProfileAvatarURL(t *testing.T) {
-	db := testutils.SetupTestDB(t, &models.User{})
+	db := testutils.SetupTestDB(t, &models.User{}, &models.AccountEmailVerification{})
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
@@ -157,7 +157,7 @@ func TestSessionRotationAndRevocation(t *testing.T) {
 }
 
 func TestMeAndAuthenticationCodes(t *testing.T) {
-	db := testutils.SetupTestDB(t, &models.User{})
+	db := testutils.SetupTestDB(t, &models.User{}, &models.AccountEmailVerification{})
 	user := models.User{Email: "me@example.test", FullName: "Fixture Member"}
 	require.NoError(t, db.Create(&user).Error)
 	jwt := services.NewJWTSvc("fixture-signing-key", db)
