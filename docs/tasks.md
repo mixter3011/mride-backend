@@ -157,6 +157,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Handoff notes (newest first; one entry per session)
 
+### 2026-12-08 — T06c — done
+
+- Reverified OTP hashing, expiry, attempts, resend limits, account and purpose binding, and replay protection in 0b2f64b. The focused race test, build, vet, and full race-suite command passed.
+- Next requested task is T06d.
+- No open question. The existing pre-T06c tag remains the baseline for the implementation.
+
 ### 2026-12-08 — T06b — done
 
 - Reverified the normalized-email conflicts and redacted legacy audit in 4418b9f. Build, vet, and the full race suite passed.
