@@ -1,0 +1,60 @@
+name: mride-staging
+
+services:
+  staging-db:
+    image: postgres:15
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${STAGING_DB_NAME:?Set STAGING_DB_NAME}
+      POSTGRES_USER: ${STAGING_DB_USER:?Set STAGING_DB_USER}
+      POSTGRES_PASSWORD: ${STAGING_DB_PASSWORD:?Set STAGING_DB_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - staging_data:/var/lib/postgresql/data
+    networks:
+      - staging_database
+
+  staging-api:
+    build:
+      context: .
+      args:
+        CI_BUILD: "true"
+    restart: unless-stopped
+    environment:
+      ENV: staging
+      PORT: "8080"
+      GIN_MODE: release
+      DB_URL: postgresql://${STAGING_DB_USER}:${STAGING_DB_PASSWORD}@staging-db:5432/${STAGING_DB_NAME}?sslmode=disable
+      JWT_SECRET: ${STAGING_JWT_SECRET:?Set STAGING_JWT_SECRET}
+      ALLOWED_EMAIL_DOMAINS: ${STAGING_ALLOWED_EMAIL_DOMAINS:?Set STAGING_ALLOWED_EMAIL_DOMAINS}
+      TEST_EMAIL_ALLOWLIST: ${STAGING_TEST_EMAIL_ALLOWLIST:-}
+      TRUSTED_PROXY_IPS: ${STAGING_TRUSTED_PROXY_IPS:-}
+      RESEND_API_KEY: ${STAGING_RESEND_API_KEY:-}
+      GOOGLE_MAPS_API_KEY: ${STAGING_GOOGLE_MAPS_API_KEY:-}
+    depends_on:
+      staging-db:
+        condition: service_healthy
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=traefik"
+      - "traefik.http.routers.mride-staging.rule=Host(`${STAGING_HOST:?Set STAGING_HOST}`)"
+      - "traefik.http.routers.mride-staging.entrypoints=websecure"
+      - "traefik.http.routers.mride-staging.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.mride-staging.service=mride-staging"
+      - "traefik.http.services.mride-staging.loadbalancer.server.port=8080"
+    networks:
+      - staging_database
+      - traefik
+
+volumes:
+  staging_data:
+
+networks:
+  staging_database:
+    internal: true
+  traefik:
+    external: true

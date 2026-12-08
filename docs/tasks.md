@@ -46,7 +46,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T17c | Complete OpenAPI and curl examples for new and changed endpoints | [ ] | T06–T16 | Published paths and responses match the implemented API and the spec validates |
 | T17d | Finalise the Flutter contract and list deferred items and hooks | [ ] | T17b, T17c | The handoff reflects shipped behavior and explicitly records deferred features |
 | T18a | CI: add a test job (build, vet, `go test -race` with a `postgres:15` service) that the deploy job `needs`; deploy only from `main` | [x] | T00 | A failing test blocks deployment |
-| T18b | `docker-compose.staging.yml` (separate project name, database, host, `ENV=staging`) plus `docs/staging.md` | [ ] | T17b | Staging can run beside prod without touching its database |
+| T18b | `docker-compose.staging.yml` (separate project name, database, host, `ENV=staging`) plus `docs/staging.md` | [x] | T17b | Staging can run beside prod without touching its database |
 
 ### Completed
 
@@ -142,6 +142,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Operator actions
 
+- For T18b, configure the separate staging hostname and credentials, verify the Compose configuration, then check `/healthz` and `/readyz` after startup. The exact commands and staging backup procedure are in [the staging runbook](staging.md).
 - Follow the [production backup and rollout instructions](archive/tasks-done.md#t01d-request-policy-examples) before rebuilding the API. The archive also contains the [Firebase/APNs setup](archive/tasks-done.md#t15d-firebase-and-apns-rollout).
 - For T01e, run `docker network inspect traefik --format '{{range .IPAM.Config}}{{println .Subnet}}{{end}}'` on the droplet. Set `TRUSTED_PROXY_IPS` to that CIDR only if every peer on the subnet is trusted. On a shared network with other peers, use Traefik's exact IP. After verifying the database backup, recreate the API with `docker compose -f docker-compose.prod.yml up -d --build app`.
 
@@ -155,6 +156,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T14d] Which screen showed "57w ago", and what timestamp value did the affected response contain? A redacted response containing just the timestamp and field name is sufficient for triage. **Screen and dates provided.** The timestamp field and raw value still need confirmation.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-08 — T18b — done
+
+- Added a dedicated staging Compose project, private PostgreSQL network and volume, staging hostname, and an operator runbook.
+- Synthetic staging and production Compose checks passed, along with build, vet, and the race suite.
+- The local Docker daemon was unavailable. Live startup and HTTPS probe checks are in the staging runbook.
 
 ### 2026-12-08 — T18a — done
 
