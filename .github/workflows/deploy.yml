@@ -89,6 +89,9 @@ jobs:
       - name: Verify dependencies
         run: go mod verify
 
+      - name: Vet
+        run: go vet ./...
+
       - name: Run Tests with Coverage
         env:
           DATABASE_URL: postgres://testuser:testpass@localhost:5432/testdb?sslmode=disable
@@ -99,6 +102,11 @@ jobs:
           export GORM_LOG_LEVEL=1
           go test -v -race -coverprofile=coverage.out -covermode=atomic ./... || exit 1
           go tool cover -html=coverage.out -o coverage.html
+
+      - name: Verify concurrent joins on PostgreSQL
+        env:
+          DATABASE_URL: postgres://testuser:testpass@localhost:5432/testdb?sslmode=disable
+        run: go test -race ./internal/handlers -run '^TestConcurrentRideJoin$' -count=1 -args -join-test-postgres "$DATABASE_URL"
 
       - name: Upload coverage reports
         if: github.repository_owner == 'mixter3011' && github.event_name == 'push'
