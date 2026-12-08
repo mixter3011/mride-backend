@@ -202,6 +202,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Handoff notes (newest first; one entry per session)
 
+### 2026-12-08 — T07c — done
+
+- Reverified 540a248 with cross-account rejection, invalid-image rejection, 256×256 WebP publication, repeat confirmation, and old, staged, and deleted object cleanup. Focused test, build, vet, and the full race-suite command passed after freeing temporary Go cache space.
+- Next requested task is T07d.
+- No open question. Kept pre-T07c at the original implementation baseline. Object storage was mocked.
+
 ### 2026-12-08 — T07b — done
 
 - Reverified f2f619e with authenticated and email-verified upload requests, the size and MIME limits, per-user throttling, and the signed policy bindings. Focused tests, build, vet, and the full race-suite command passed.
