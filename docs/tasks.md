@@ -155,6 +155,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Handoff notes (newest first; one entry per session)
 
+### 2026-12-08 — T00 — done
+
+- Closed recon with current auth and WebSocket behavior and confirmed the operator uses CI for verification.
+- Build, vet, and the race suite passed. The existing pre-T00 tag remains the rollback point.
+- Next requested checkpoint is T17b.
+
 ### 2026-12-08 — T19 — done
 
 - Reconciled tags, commits, the working tree, and the task table. Confirmed the existing CI job needs a vet step to meet T18a.
