@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -19,22 +20,43 @@ type S3Uploads struct {
 }
 
 func (s *S3Uploads) ReadUpload(ctx context.Context, key string, max int64) ([]byte, string, error) {
+	return s.readBoundedUpload(ctx, key, max, ErrInvalidAvatarObject)
+}
+
+func (s *S3Uploads) ReadDriverDocumentUpload(ctx context.Context, key string, max int64) ([]byte, string, error) {
+	return s.readBoundedUpload(ctx, key, max, ErrInvalidDriverDocumentObject)
+}
+
+func (s *S3Uploads) readBoundedUpload(ctx context.Context, key string, max int64, invalid error) ([]byte, string, error) {
 	result, err := s.client.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(s.bucket), Key: aws.String(key),
 	})
 	if err != nil {
 		var missing *types.NoSuchKey
 		if errors.As(err, &missing) {
-			return nil, "", ErrInvalidAvatarObject
+			return nil, "", invalid
 		}
 		return nil, "", err
 	}
 	defer result.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(result.Body, max+1))
 	if int64(len(body)) > max {
-		return nil, "", ErrInvalidAvatarObject
+		return nil, "", invalid
 	}
 	return body, aws.ToString(result.ContentType), err
+}
+
+func (s *S3Uploads) SaveDriverDocument(ctx context.Context, key, contentType string, body []byte) error {
+	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket: aws.String(s.bucket), Key: aws.String(key), Body: bytes.NewReader(body),
+		ContentType: aws.String(contentType), CacheControl: aws.String("private, no-store"),
+	})
+	return err
+}
+
+func (s *S3Uploads) DeleteDriverDocument(ctx context.Context, key string) error {
+	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(key)})
+	return err
 }
 
 func (s *S3Uploads) PutAvatar(ctx context.Context, key string, body io.Reader) error {

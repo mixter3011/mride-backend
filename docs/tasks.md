@@ -22,10 +22,10 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T07 | Upload-only avatars (T07a–T07d) | [x] | T04 | Authenticated upload after OTP verification, validated and processed images, deletion, avatar URLs in user payloads, optional ride gate |
 | T07d | Return the CDN URL in remaining user payloads and add optional `AVATAR_REQUIRED` ride gate | [x] | T07c | Chat lists, ride cards, passengers, and remaining user payloads include `avatar_url`. When enabled, missing photos return 403 `avatar_required` on join and create. The flag defaults to false |
 | T08 | ON HOLD: Google-based avatar sources (Workspace directory via service account, Google ID-token import, Gravatar). Waiting for the university to approve domain-wide delegation. Do not start. | [-] | T07 | — |
-| T11 | Driver documents (T11a–T11d): schema, private uploads, submission, status, encryption, and audit | [~] | T07 | Tested private upload and submission flow. Raw document numbers never appear in logs or passenger responses |
+| T11 | Driver documents (T11a–T11d): schema, private uploads, submission, status, encryption, and audit | [x] | T07 | Tested private upload and submission flow. Raw document numbers never appear in logs or passenger responses |
 | T11b | Add authenticated upload URLs for the private driver-document bucket | [x] | T11a, T07 | Short-lived upload authorization is scoped to the caller and enforces the 10 MB limit and JPEG, PNG, or PDF content types. Mock-storage tests cover accepted and rejected requests |
 | T11c | Add document number encryption and submission audit storage | [x] | T11a | Document numbers are encrypted before persistence. Tests cover encryption and rejection of tampered ciphertext. Audit records exclude raw numbers and signed URLs |
-| T11d | Add authenticated document submission with ownership and upload verification | [ ] | T11b, T11c | Submit verifies the caller's uploaded objects, records the submission and audit event atomically, and advances the status to `submitted`. Tests cover cross-account access and confirm that passenger responses and logs omit raw numbers |
+| T11d | Add authenticated document submission with ownership and upload verification | [x] | T11b, T11c | Submit verifies the caller's uploaded objects, records the submission and audit event atomically, and advances the status to `submitted`. Tests cover cross-account access and confirm that passenger responses and logs omit raw numbers |
 | T12 | Driver verification v1 (T12a–T12e): open-source OCR, rule checks, admin review, and expiry reminders | [~] | T11 | Sample fixture tests cover extraction and rule checks. Provider errors leave submissions pending. A verified label requires admin approval or a real verification provider |
 | T12b | Implement the open-source OCR sidecar and Go adapter | [ ] | T12a | Local sample fixtures extract name, number, expiry, and plate. Test unreadable input, bounded execution, and provider failure |
 | T12c | Connect OCR and the remaining verification rules to driver submissions | [ ] | T11d, T12b | Check document formats, fuzzy name matching, cross-account duplicate hashes, blur, and screenshots. Persist findings for `needs_review` while keeping OCR-only submissions publicly `submitted`. Provider failures remain eligible for retry |
@@ -103,6 +103,15 @@ Full criteria, curl examples, and rollout notes are in [the completed-task archi
 Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
 
 ## Client contract changes (agent appends as it goes)
+
+- T11d adds `POST /driver/documents/submit`. Submit one to three distinct document kinds with their upload IDs and document numbers before the forms expire. Registration and insurance also require either a caller-owned `vehicle_id` or new `vehicle` details. Success returns a submission ID, `status: submitted`, and the vehicle ID if applicable. Unavailable upload IDs return 404, including expired and already-used IDs. Missing files or MIME and size mismatches return 422. `GET /driver/status` returns the current account-wide status.
+
+  ```sh
+  curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+    --data "{\"documents\":[{\"upload_id\":\"${UPLOAD_ID}\",\"number\":\"SYNTHETIC-FIXTURE-NUMBER\"}]}" \
+    "${API_BASE_URL}/driver/documents/submit"
+  curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/driver/status"
+  ```
 
 - T11b adds `POST /driver/documents/upload-url`. Send the document kind, MIME type, and exact file byte length. The API returns `upload_id`, `url`, `fields`, and an expiry. POST all returned form fields to the URL followed by the file. The form is valid for five minutes and authorizes at most 10 MiB.
 
@@ -213,6 +222,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Operator actions
 
+- For T11d, enable submission by setting both `DRIVER_DOCUMENTS_S3_BUCKET` and `DRIVER_DOCUMENT_ENCRYPTION_KEY`. Extend the API IAM policy with `s3:GetObject` for `driver-document-uploads/` and `s3:PutObject` and `s3:DeleteObject` for `driver-documents/`. Keep both prefixes private. Use an S3 lifecycle expiry for the temporary `driver-document-uploads/` prefix, with retention greater than the five-minute form lifetime. Follow the linked backup instructions before recreating the API so startup can apply migration `000013`.
+
+  ```sh
+  docker compose -f docker-compose.prod.yml up -d --build app
+  ```
+
 - For T11c, generate a stable key for `DRIVER_DOCUMENT_ENCRYPTION_KEY` before enabling document submission. Store it in the API environment and retain a protected copy with the database recovery material. Start-up migration `000013` creates the submission audit table.
 
   ```sh
@@ -273,6 +288,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T14d] Which JSON field and raw timestamp did the affected Notifications item use for "57w ago"? Please provide the redacted field and value, plus the Flutter parsing and formatting expression if available. The reported Oct 23–28 dates are consistent with 57 full weeks on Dec 2, 2026 if the rows date to 2025. The actual item and parser are unverified.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-09 — T11d — done
+
+- Added caller-scoped submission with private copies, encrypted numbers, and atomic document, audit, intent, and status updates. Focused checks, the disposable PostgreSQL 15 integration, build, vet, and the full race suite passed.
+- Requested T11 batch complete. See Client contract changes and Operator actions for the API and rollout.
+- S3 used mock storage in tests. Copy cleanup is best effort on rollback. An ambiguous database commit preserves private copies.
 
 ### 2026-12-09 — T11c — done
 

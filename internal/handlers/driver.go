@@ -55,3 +55,33 @@ func NewDriverDocumentUploadHandler(uploads *services.DriverDocumentUploads) gin
 func driverDocumentError(c *gin.Context, status int, code, message string) {
 	c.JSON(status, gin.H{"error": gin.H{"code": code, "message": message}})
 }
+
+func NewDriverSubmissionHandler(submissions *services.DriverSubmissions) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		var input services.DriverSubmissionInput
+		if c.ShouldBindJSON(&input) != nil {
+			driverDocumentError(c, http.StatusBadRequest, "invalid_driver_submission", "Provide document upload IDs and numbers")
+			return
+		}
+		if submissions == nil {
+			driverDocumentError(c, http.StatusServiceUnavailable, "driver_submission_unavailable", "Document submission is temporarily unavailable")
+			return
+		}
+		result, err := submissions.Submit(c.Request.Context(), c.GetInt("user_id"), input)
+		switch {
+		case errors.Is(err, services.ErrInvalidDriverSubmission):
+			driverDocumentError(c, http.StatusBadRequest, "invalid_driver_submission", err.Error())
+		case errors.Is(err, services.ErrDriverUploadNotFound):
+			driverDocumentError(c, http.StatusNotFound, "driver_upload_not_found", err.Error())
+		case errors.Is(err, services.ErrDriverVehicleNotFound):
+			driverDocumentError(c, http.StatusNotFound, "driver_vehicle_not_found", err.Error())
+		case errors.Is(err, services.ErrInvalidDriverDocumentObject):
+			driverDocumentError(c, http.StatusUnprocessableEntity, "invalid_driver_document_object", err.Error())
+		case err != nil:
+			driverDocumentError(c, http.StatusServiceUnavailable, "driver_submission_unavailable", "Document submission is temporarily unavailable")
+		default:
+			utils.SuccJSON(c, "Driver documents submitted", result)
+		}
+	}
+}

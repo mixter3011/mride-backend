@@ -33,7 +33,7 @@ func (s *DriverDocumentUploads) Authorize(ctx context.Context, userID int, kind,
 	id := uuid.NewString()
 	intent := models.UploadIntent{
 		ID: id, UserID: userID, Kind: driverDocumentIntentPrefix + kind,
-		ObjectKey:   fmt.Sprintf("driver-document-uploads/%d/%s", userID, id),
+		ObjectKey:   driverDocumentUploadKey(userID, id),
 		ContentType: contentType, SizeBytes: size, CreatedAt: now, ExpiresAt: now.Add(uploadTTL),
 	}
 	url, fields, err := s.signer.SignUpload(ctx, intent.ObjectKey, contentType, size, uploadTTL)
@@ -62,4 +62,8 @@ func validDriverDocumentMedia(contentType string) bool {
 	default:
 		return false
 	}
+}
+
+func driverDocumentUploadKey(userID int, id string) string {
+	return fmt.Sprintf("driver-document-uploads/%d/%s", userID, id)
 }

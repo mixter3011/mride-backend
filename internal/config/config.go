@@ -31,6 +31,7 @@ type Config struct {
 	ReverifyDays        string
 	AvatarS3Bucket      string
 	DriverDocS3Bucket   string
+	DriverDocKey        string
 	AWSRegion           string
 	AWSAccessKeyID      string
 	AWSSecretAccessKey  string
@@ -75,6 +76,7 @@ func Load() *Config {
 		ReverifyDays:        os.Getenv("REVERIFY_DAYS"),
 		AvatarS3Bucket:      os.Getenv("AVATAR_S3_BUCKET"),
 		DriverDocS3Bucket:   strings.TrimSpace(os.Getenv("DRIVER_DOCUMENTS_S3_BUCKET")),
+		DriverDocKey:        strings.TrimSpace(os.Getenv("DRIVER_DOCUMENT_ENCRYPTION_KEY")),
 		AWSRegion:           os.Getenv("AWS_REGION"),
 		AWSAccessKeyID:      os.Getenv("AWS_ACCESS_KEY_ID"),
 		AWSSecretAccessKey:  os.Getenv("AWS_SECRET_ACCESS_KEY"),

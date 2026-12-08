@@ -76,8 +76,16 @@ func main() {
 		log.Fatal(err)
 	}
 	var driverDocumentUploads *services.DriverDocumentUploads
+	var driverSubmissions *services.DriverSubmissions
 	if documentStorage != nil {
 		driverDocumentUploads = services.NewDriverDocumentUploads(database, documentStorage)
+		if cfg.DriverDocKey != "" {
+			numbers, err := services.NewDriverDocumentNumbers(cfg.DriverDocKey)
+			if err != nil {
+				log.Fatal(err)
+			}
+			driverSubmissions = services.NewDriverSubmissions(database, documentStorage, numbers)
+		}
 	}
 
 	sqlDB, err := database.DB()
@@ -207,6 +215,7 @@ func main() {
 	{
 		protected.GET("/driver/status", handlers.NewDriverStatusHandler(services.NewDriverSvc(database)))
 		protected.POST("/driver/documents/upload-url", handlers.NewDriverDocumentUploadHandler(driverDocumentUploads))
+		protected.POST("/driver/documents/submit", handlers.NewDriverSubmissionHandler(driverSubmissions))
 		protected.POST("/auth/logout", authHandler.Logout)
 		protected.POST("/auth/logout-all", authHandler.LogoutAll)
 		protected.POST("/auth/send-otp", otpHandler.SendOTP)
