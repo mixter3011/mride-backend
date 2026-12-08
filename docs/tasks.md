@@ -24,7 +24,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T08 | ON HOLD: Google-based avatar sources (Workspace directory via service account, Google ID-token import, Gravatar). Waiting for the university to approve domain-wide delegation. Do not start. | [-] | T07 | — |
 | T11 | Driver documents (T11a–T11d): schema, private uploads, submission, status, encryption, and audit | [~] | T07 | Tested private upload and submission flow. Raw document numbers never appear in logs or passenger responses |
 | T11b | Add authenticated upload URLs for the private driver-document bucket | [x] | T11a, T07 | Short-lived upload authorization is scoped to the caller and enforces the 10 MB limit and JPEG, PNG, or PDF content types. Mock-storage tests cover accepted and rejected requests |
-| T11c | Add document number encryption and submission audit storage | [ ] | T11a | Document numbers are encrypted before persistence. Tests cover encryption and rejection of tampered ciphertext. Audit records exclude raw numbers and signed URLs |
+| T11c | Add document number encryption and submission audit storage | [x] | T11a | Document numbers are encrypted before persistence. Tests cover encryption and rejection of tampered ciphertext. Audit records exclude raw numbers and signed URLs |
 | T11d | Add authenticated document submission with ownership and upload verification | [ ] | T11b, T11c | Submit verifies the caller's uploaded objects, records the submission and audit event atomically, and advances the status to `submitted`. Tests cover cross-account access and confirm that passenger responses and logs omit raw numbers |
 | T12 | Driver verification v1 (T12a–T12e): open-source OCR, rule checks, admin review, and expiry reminders | [~] | T11 | Sample fixture tests cover extraction and rule checks. Provider errors leave submissions pending. A verified label requires admin approval or a real verification provider |
 | T12b | Implement the open-source OCR sidecar and Go adapter | [ ] | T12a | Local sample fixtures extract name, number, expiry, and plate. Test unreadable input, bounded execution, and provider failure |
@@ -213,6 +213,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Operator actions
 
+- For T11c, generate a stable key for `DRIVER_DOCUMENT_ENCRYPTION_KEY` before enabling document submission. Store it in the API environment and retain a protected copy with the database recovery material. Start-up migration `000013` creates the submission audit table.
+
+  ```sh
+  openssl rand -base64 32
+  ```
+
 - For T11b, set `DRIVER_DOCUMENTS_S3_BUCKET` to a private bucket separate from the avatar bucket. The existing AWS region and IAM credentials must cover this bucket. Enable S3 Block Public Access and grant the API IAM user `s3:PutObject` for the `driver-document-uploads/` prefix. Apply the production backup and rollout instructions below before recreating the API.
 
   ```sh
@@ -267,6 +273,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T14d] Which JSON field and raw timestamp did the affected Notifications item use for "57w ago"? Please provide the redacted field and value, plus the Flutter parsing and formatting expression if available. The reported Oct 23–28 dates are consistent with 57 full weeks on Dec 2, 2026 if the rows date to 2025. The actual item and parser are unverified.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-09 — T11c — done
+
+- Added authenticated number encryption and a minimal submission audit table. Tests confirmed ciphertext persistence, tamper rejection, and audit constraints on disposable PostgreSQL 15. Build, vet, and the race suite passed.
+- Next requested task is T11d.
+- Configure and preserve the encryption key before enabling submission. No production migration was run.
 
 ### 2026-12-09 — T11b — done
 
