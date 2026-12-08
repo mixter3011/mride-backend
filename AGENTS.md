@@ -17,9 +17,9 @@ This repository section is the **backend only**. Never edit the Flutter app. If 
 ## Commands (fill these in once, then keep them accurate)
 - Build: `go build -v ./...`
 - Test: `go test -v -race -coverprofile=coverage.out -covermode=atomic ./...`
-- Lint/vet: NOT FOUND
+- Lint/vet: `go vet ./...`
 - Run migrations: API startup runs GORM AutoMigrate followed by the numbered PostgreSQL up migrations. There is no standalone migration command.
-- Run locally: NOT FOUND (the server entry point is `./cmd/server`).
+- Run locally: No local startup is available for the operator. Use CI for verification. The server entry point is `./cmd/server`.
 Always run build + tests before saying a task is done.
 
 ## Conventions
