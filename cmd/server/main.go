@@ -335,8 +335,8 @@ func main() {
 	log.Println("Shutting down server...")
 
 	stopLifecycle()
-	<-lifecycleDone
 	webSocketSvc.Shutdown()
+	<-lifecycleDone
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

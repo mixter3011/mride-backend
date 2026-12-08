@@ -355,6 +355,43 @@ func TestWebSocketSvc_Shutdown(t *testing.T) {
 	}
 }
 
+func TestWebSocketShutdownSendsGoingAwayAndRejectsNewConnections(t *testing.T) {
+	db := setupWebSocketTestDB(t)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	defer sqlDB.Close()
+	ws := NewWebSocketSvc(db)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws.HandleConnection(w, r, 7, "192.0.2.7", time.Time{})
+	}))
+	defer server.Close()
+	endpoint := "ws" + strings.TrimPrefix(server.URL, "http")
+	conn, _, err := websocket.DefaultDialer.Dial(endpoint, nil)
+	require.NoError(t, err)
+	defer conn.Close()
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(3*time.Second)))
+	var first WSMessage
+	require.NoError(t, conn.ReadJSON(&first))
+	require.Equal(t, "connected", first.Type)
+
+	ws.Shutdown()
+	_, _, err = conn.ReadMessage()
+	require.True(t, websocket.IsCloseError(err, websocket.CloseGoingAway), "%v", err)
+	_, response, err := websocket.DefaultDialer.Dial(endpoint, nil)
+	require.Error(t, err)
+	require.NotNil(t, response)
+	defer response.Body.Close()
+	require.Equal(t, http.StatusServiceUnavailable, response.StatusCode)
+
+	var connection UserConnection
+	require.NoError(t, db.Where("user_id = ?", 7).Take(&connection).Error)
+	require.False(t, connection.IsActive)
+	var event ConnectionLog
+	require.NoError(t, db.Where("user_id = ?", 7).Take(&event).Error)
+	require.NotNil(t, event.DisconnectedAt)
+}
+
 func TestWebSocketSvc_CheckRateLimit(t *testing.T) {
 	db := setupWebSocketTestDB(t)
 	ws := NewWebSocketSvc(db)

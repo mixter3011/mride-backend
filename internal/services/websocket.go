@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -46,6 +47,7 @@ type WebSocketSvc struct {
 	db             *gorm.DB
 	clients        map[int]*Client
 	clientsMux     sync.RWMutex
+	draining       atomic.Bool
 	upgrader       websocket.Upgrader
 	rateLimiter    map[string]time.Time
 	rateLimiterMux sync.RWMutex
@@ -124,6 +126,10 @@ func NewWebSocketSvc(db *gorm.DB) *WebSocketSvc {
 }
 
 func (ws *WebSocketSvc) HandleConnection(w http.ResponseWriter, r *http.Request, userID int, clientIP string, expiresAt time.Time) {
+	if ws.draining.Load() {
+		http.Error(w, "Server is shutting down", http.StatusServiceUnavailable)
+		return
+	}
 	log.Printf("[DEBUG] WebSocket connection attempt from user %d, IP %s", userID, clientIP)
 
 	if !ws.checkRateLimit(clientIP) {
@@ -141,6 +147,11 @@ func (ws *WebSocketSvc) HandleConnection(w http.ResponseWriter, r *http.Request,
 
 	ws.clientsMux.Lock()
 	defer ws.clientsMux.Unlock()
+	if ws.draining.Load() {
+		closeForShutdown(conn, time.Now().Add(time.Second))
+		_ = conn.Close()
+		return
+	}
 	if existing := ws.clients[userID]; existing != nil {
 		existing.cleanup(ws)
 		delete(ws.clients, userID)
@@ -232,6 +243,10 @@ func (ws *WebSocketSvc) checkRateLimit(clientIP string) bool {
 }
 
 func (c *Client) cleanup(ws *WebSocketSvc) {
+	c.cleanupWithContext(context.Background(), ws)
+}
+
+func (c *Client) cleanupWithContext(ctx context.Context, ws *WebSocketSvc) {
 	log.Printf("[DEBUG] Starting cleanup for user %d", c.userID)
 
 	c.cancel()
@@ -254,7 +269,8 @@ func (c *Client) cleanup(ws *WebSocketSvc) {
 	duration := int64(disconnectedAt.Sub(c.connectedAt).Seconds())
 	log.Printf("[DEBUG] Calculated session duration for user %d: %d seconds", c.userID, duration)
 
-	result := ws.db.Model(&UserConnection{}).Where("id = ?", c.connectionID).
+	db := ws.db.WithContext(ctx)
+	result := db.Model(&UserConnection{}).Where("id = ?", c.connectionID).
 		Updates(map[string]interface{}{
 			"is_active": false,
 			"last_pong": c.lastPong,
@@ -265,7 +281,7 @@ func (c *Client) cleanup(ws *WebSocketSvc) {
 		log.Printf("[DEBUG] Updated UserConnection (rows affected: %d) for user %d", result.RowsAffected, c.userID)
 	}
 
-	result = ws.db.Model(&ConnectionLog{}).Where("user_id = ? AND disconnected_at IS NULL", c.userID).
+	result = db.Model(&ConnectionLog{}).Where("user_id = ? AND disconnected_at IS NULL", c.userID).
 		Updates(map[string]interface{}{
 			"disconnected_at": &disconnectedAt,
 			"duration":        &duration,
@@ -506,18 +522,28 @@ func (ws *WebSocketSvc) CleanupStaleConnections() error {
 }
 
 func (ws *WebSocketSvc) Shutdown() {
+	ws.draining.Store(true)
 	ws.clientsMux.Lock()
 	defer ws.clientsMux.Unlock()
 
+	deadline := time.Now().Add(time.Second)
+	for _, client := range ws.clients {
+		if client.conn != nil {
+			closeForShutdown(client.conn, deadline)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	for userID, client := range ws.clients {
-		client.cleanup(ws)
+		client.cleanupWithContext(ctx, ws)
 		delete(ws.clients, userID)
 	}
 
-	ws.db.Model(&UserConnection{}).Where("is_active = ?", true).
-		Update("is_active", false)
-
 	log.Println("WebSocket service shutdown complete")
+}
+
+func closeForShutdown(conn *websocket.Conn, deadline time.Time) {
+	_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseGoingAway, "server is shutting down"), deadline)
 }
 
 var _ WebSocketInterface = (*WebSocketSvc)(nil)
