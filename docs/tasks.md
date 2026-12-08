@@ -155,6 +155,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Handoff notes (newest first; one entry per session)
 
+### 2026-12-08 — T17b — done
+
+- Added a repeatable synthetic Compose fixture for the generated database URL, explicit override, and API settings forwarding.
+- Fixture, build, vet, and race suite passed. Kept the original pre-T17b tag.
+- Next requested checkpoint is T01e.
+
 ### 2026-12-08 — T00 — done
 
 - Closed recon with current auth and WebSocket behavior and confirmed the operator uses CI for verification.
