@@ -157,6 +157,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Handoff notes (newest first; one entry per session)
 
+### 2026-12-08 — T06d — done
+
+- Reverified email re-verification and password recovery in 8679b45, including replay rejection, session revocation, and invalidation after an email change. The focused race test, build, vet, and full race-suite command passed.
+- Next requested task is T06e.
+- No open question. The existing pre-T06d tag remains the baseline for the implementation.
+
 ### 2026-12-08 — T06c — done
 
 - Reverified OTP hashing, expiry, attempts, resend limits, account and purpose binding, and replay protection in 0b2f64b. The focused race test, build, vet, and full race-suite command passed.
