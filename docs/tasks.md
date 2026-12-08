@@ -23,7 +23,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T07d | Return the CDN URL in remaining user payloads and add optional `AVATAR_REQUIRED` ride gate | [x] | T07c | Chat lists, ride cards, passengers, and remaining user payloads include `avatar_url`. When enabled, missing photos return 403 `avatar_required` on join and create. The flag defaults to false |
 | T08 | ON HOLD: Google-based avatar sources (Workspace directory via service account, Google ID-token import, Gravatar). Waiting for the university to approve domain-wide delegation. Do not start. | [-] | T07 | — |
 | T11 | Driver documents (T11a–T11d): schema, private uploads, submission, status, encryption, and audit | [~] | T07 | Tested private upload and submission flow. Raw document numbers never appear in logs or passenger responses |
-| T11b | Add authenticated upload URLs for the private driver-document bucket | [ ] | T11a, T07 | Short-lived upload authorization is scoped to the caller and enforces the 10 MB limit and JPEG, PNG, or PDF content types. Mock-storage tests cover accepted and rejected requests |
+| T11b | Add authenticated upload URLs for the private driver-document bucket | [x] | T11a, T07 | Short-lived upload authorization is scoped to the caller and enforces the 10 MB limit and JPEG, PNG, or PDF content types. Mock-storage tests cover accepted and rejected requests |
 | T11c | Add document number encryption and submission audit storage | [ ] | T11a | Document numbers are encrypted before persistence. Tests cover encryption and rejection of tampered ciphertext. Audit records exclude raw numbers and signed URLs |
 | T11d | Add authenticated document submission with ownership and upload verification | [ ] | T11b, T11c | Submit verifies the caller's uploaded objects, records the submission and audit event atomically, and advances the status to `submitted`. Tests cover cross-account access and confirm that passenger responses and logs omit raw numbers |
 | T12 | Driver verification v1 (T12a–T12e): open-source OCR, rule checks, admin review, and expiry reminders | [~] | T11 | Sample fixture tests cover extraction and rule checks. Provider errors leave submissions pending. A verified label requires admin approval or a real verification provider |
@@ -103,6 +103,14 @@ Full criteria, curl examples, and rollout notes are in [the completed-task archi
 Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
 
 ## Client contract changes (agent appends as it goes)
+
+- T11b adds `POST /driver/documents/upload-url`. Send the document kind, MIME type, and exact file byte length. The API returns `upload_id`, `url`, `fields`, and an expiry. POST all returned form fields to the URL followed by the file. The form is valid for five minutes and authorizes at most 10 MiB.
+
+  ```sh
+  curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+    --data '{"kind":"driving_licence","content_type":"image/jpeg","size_bytes":1024}' \
+    "${API_BASE_URL}/driver/documents/upload-url"
+  ```
 
 - T14d verified the existing chat list fields for route, departure time, caller role, status, unread count, counterpart name, and avatar URL. Notifications use an absolute UTC `created_at`. Flutter should suppress relative age when `timestamp_unknown` is true and use a date or a supported relative unit for older items, per the operator's display preference.
 
@@ -205,6 +213,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Operator actions
 
+- For T11b, set `DRIVER_DOCUMENTS_S3_BUCKET` to a private bucket separate from the avatar bucket. The existing AWS region and IAM credentials must cover this bucket. Enable S3 Block Public Access and grant the API IAM user `s3:PutObject` for the `driver-document-uploads/` prefix. Apply the production backup and rollout instructions below before recreating the API.
+
+  ```sh
+  docker compose -f docker-compose.prod.yml up -d --build app
+  ```
+
 - For T07d, keep `AVATAR_REQUIRED=false` during rollout. Verify a signed-in account can upload and confirm a photo and that its `avatar_url` loads from the configured CDN. To opt in, set `AVATAR_REQUIRED=true` in the production API environment and recreate the API after confirming a fresh backup using the linked rollout instructions.
 
   ```sh
@@ -253,6 +267,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T14d] Which JSON field and raw timestamp did the affected Notifications item use for "57w ago"? Please provide the redacted field and value, plus the Flutter parsing and formatting expression if available. The reported Oct 23–28 dates are consistent with 57 full weeks on Dec 2, 2026 if the rows date to 2025. The actual item and parser are unverified.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-09 — T11b — done
+
+- Added short-lived, caller-scoped upload forms with MIME and size constraints. Focused tests, build, vet, the full race suite, and synthetic Compose rendering passed.
+- Next requested task is T11c.
+- The private bucket and IAM permissions are operator rollout settings. Tests used mock storage.
 
 ### 2026-12-08 — T14d — blocked
 

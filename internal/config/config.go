@@ -30,6 +30,7 @@ type Config struct {
 	AvatarRequired      bool
 	ReverifyDays        string
 	AvatarS3Bucket      string
+	DriverDocS3Bucket   string
 	AWSRegion           string
 	AWSAccessKeyID      string
 	AWSSecretAccessKey  string
@@ -73,6 +74,7 @@ func Load() *Config {
 		AvatarRequired:      strings.EqualFold(strings.TrimSpace(os.Getenv("AVATAR_REQUIRED")), "true"),
 		ReverifyDays:        os.Getenv("REVERIFY_DAYS"),
 		AvatarS3Bucket:      os.Getenv("AVATAR_S3_BUCKET"),
+		DriverDocS3Bucket:   strings.TrimSpace(os.Getenv("DRIVER_DOCUMENTS_S3_BUCKET")),
 		AWSRegion:           os.Getenv("AWS_REGION"),
 		AWSAccessKeyID:      os.Getenv("AWS_ACCESS_KEY_ID"),
 		AWSSecretAccessKey:  os.Getenv("AWS_SECRET_ACCESS_KEY"),

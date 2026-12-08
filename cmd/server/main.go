@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -65,6 +66,18 @@ func main() {
 	if avatarStorage != nil {
 		avatarUploads = services.NewAvatarUploads(database, avatarStorage)
 		avatarPublisher = services.NewAvatarPublisher(database, avatarStorage, avatarURLs)
+	}
+
+	if cfg.DriverDocS3Bucket != "" && cfg.DriverDocS3Bucket == strings.TrimSpace(cfg.AvatarS3Bucket) {
+		log.Fatal("DRIVER_DOCUMENTS_S3_BUCKET must be separate from AVATAR_S3_BUCKET")
+	}
+	documentStorage, err := services.NewS3Uploads(cfg.AWSRegion, cfg.DriverDocS3Bucket, cfg.AWSAccessKeyID, cfg.AWSSecretAccessKey)
+	if err != nil {
+		log.Fatal(err)
+	}
+	var driverDocumentUploads *services.DriverDocumentUploads
+	if documentStorage != nil {
+		driverDocumentUploads = services.NewDriverDocumentUploads(database, documentStorage)
 	}
 
 	sqlDB, err := database.DB()
@@ -193,6 +206,7 @@ func main() {
 	protected.GET("/places/recent", handlers.NewRecentPlacesHandler(rideSvc))
 	{
 		protected.GET("/driver/status", handlers.NewDriverStatusHandler(services.NewDriverSvc(database)))
+		protected.POST("/driver/documents/upload-url", handlers.NewDriverDocumentUploadHandler(driverDocumentUploads))
 		protected.POST("/auth/logout", authHandler.Logout)
 		protected.POST("/auth/logout-all", authHandler.LogoutAll)
 		protected.POST("/auth/send-otp", otpHandler.SendOTP)

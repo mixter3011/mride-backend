@@ -956,6 +956,45 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RequestPolicyError'
+  /driver/documents/upload-url:
+    post:
+      summary: Authorize an upload to the private driver-document bucket
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, content_type, size_bytes]
+              properties:
+                kind: {type: string, enum: [driving_licence, registration, insurance]}
+                content_type: {type: string, enum: [image/jpeg, image/png, application/pdf]}
+                size_bytes: {type: integer, minimum: 1, maximum: 10485760}
+      responses:
+        '200':
+          description: Five-minute S3 multipart form bound to the caller's object, content type, and exact byte length.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: {type: string}
+                  data:
+                    type: object
+                    required: [upload_id, url, fields, expires_at]
+                    properties:
+                      upload_id: {type: string, format: uuid}
+                      url: {type: string, format: uri}
+                      fields: {type: object, additionalProperties: {type: string}}
+                      expires_at: {type: string, format: date-time}
+        '400':
+          description: Invalid kind, media type, or size.
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '503':
+          description: Document upload authorization is unavailable.
   /driver/status:
     get:
       summary: Get the caller's driver verification status

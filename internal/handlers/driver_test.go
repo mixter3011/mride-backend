@@ -1,10 +1,14 @@
 package handlers
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"mride-backend/internal/middleware"
 	"mride-backend/internal/models"
@@ -63,4 +67,69 @@ func TestDriverStatus(t *testing.T) {
 	require.NoError(t, sqlDB.Close())
 	failed := request("/driver/status", ownerToken, http.StatusInternalServerError)
 	require.JSONEq(t, `{"error":{"code":"driver_status_failed","message":"Could not retrieve driver status"}}`, failed.Body.String())
+}
+
+func TestDriverDocumentUploadAuthorization(t *testing.T) {
+	db := testutils.SetupTestDB(t, &models.User{}, &models.UploadIntent{})
+	conn, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	user := models.User{Email: "member@example.test"}
+	require.NoError(t, db.Create(&user).Error)
+	jwt := services.NewJWTSvc("fixture-signing-key", db)
+	token, err := jwt.GenToken(int(user.ID), user.Email)
+	require.NoError(t, err)
+
+	var signedKeys []string
+	signer := avatarSignerFunc(func(_ context.Context, key, contentType string, size int64, ttl time.Duration) (string, map[string]string, error) {
+		signedKeys = append(signedKeys, key)
+		require.Equal(t, 5*time.Minute, ttl)
+		require.Equal(t, int64(10485760), size)
+		return "https://uploads.example.test", map[string]string{"key": key, "Content-Type": contentType}, nil
+	})
+	router := gin.New()
+	router.POST("/driver/documents/upload-url", middleware.AuthMiddleware(jwt),
+		NewDriverDocumentUploadHandler(services.NewDriverDocumentUploads(db, signer)))
+	call := func(bearer, body string, status int) []byte {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/driver/documents/upload-url", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		require.Equal(t, status, res.Code, res.Body.String())
+		if status == http.StatusOK {
+			require.Equal(t, "no-store", res.Header().Get("Cache-Control"))
+		}
+		return res.Body.Bytes()
+	}
+	call("", `{"kind":"driving_licence","content_type":"image/jpeg","size_bytes":10485760}`, http.StatusUnauthorized)
+	for _, bad := range []string{
+		`{"kind":"driving_licence","content_type":"image/jpeg","size_bytes":10485761}`,
+		`{"kind":"registration","content_type":"image/png","size_bytes":0}`,
+		`{"kind":"insurance","content_type":"image/svg+xml","size_bytes":1024}`,
+		`{"kind":"avatar","content_type":"image/png","size_bytes":1024}`,
+	} {
+		require.Contains(t, string(call(token, bad, http.StatusBadRequest)), "invalid_driver_document_upload")
+	}
+	require.Empty(t, signedKeys)
+	for _, input := range []struct{ kind, media string }{
+		{"driving_licence", "image/jpeg"}, {"registration", "image/png"}, {"insurance", "application/pdf"},
+	} {
+		var result struct{ Data services.UploadAuthorization }
+		body := fmt.Sprintf(`{"kind":%q,"content_type":%q,"size_bytes":10485760,"user_id":999,"key":"other-user"}`, input.kind, input.media)
+		require.NoError(t, json.Unmarshal(call(token, body, http.StatusOK), &result))
+		var intent models.UploadIntent
+		require.NoError(t, db.First(&intent, "id = ?", result.Data.UploadID).Error)
+		require.Equal(t, int(user.ID), intent.UserID)
+		require.Equal(t, "driver_document/"+input.kind, intent.Kind)
+		require.Equal(t, fmt.Sprintf("driver-document-uploads/%d/%s", user.ID, intent.ID), intent.ObjectKey)
+		require.Equal(t, intent.ObjectKey, result.Data.Fields["key"])
+		require.Equal(t, intent.ExpiresAt, result.Data.ExpiresAt)
+		require.Equal(t, 5*time.Minute, intent.ExpiresAt.Sub(intent.CreatedAt))
+		require.Equal(t, input.media, result.Data.Fields["Content-Type"])
+	}
+	require.Len(t, signedKeys, 3)
 }
