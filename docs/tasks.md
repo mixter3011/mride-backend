@@ -17,7 +17,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 
 | ID | Task | Status | Depends on | Acceptance criteria |
 |---|---|---|---|---|
-| T01e | Let `TRUSTED_PROXY_IPS` accept the Traefik network CIDR, or pin Traefik's IP in compose | [ ] | T01b | Test with a CIDR; the auth rate limiter keys on the real client IP, not the proxy IP |
+| T01e | Let `TRUSTED_PROXY_IPS` accept the Traefik network CIDR, or pin Traefik's IP in compose | [x] | T01b | Test with a CIDR; the auth rate limiter keys on the real client IP, not the proxy IP |
 | T06e | `email_verified` gate: still issue sessions for compatibility, but unverified accounts cannot join/create rides or upload photos; `/me` returns `email_verified`; operator-run SQL script grandfathers existing allowed-domain users | [ ] | T06c, T06d | Tests for each blocked route; the script is read-only until the operator runs it |
 | T07 | Upload-only avatars (T07a–T07d) | [~] | T04 | Authenticated upload after OTP verification, validated and processed images, deletion, avatar URLs in user payloads, optional ride gate |
 | T07d | Return the CDN URL in remaining user payloads and add optional `AVATAR_REQUIRED` ride gate | [ ] | T07c | Chat lists, ride cards, passengers, and remaining user payloads include `avatar_url`. When enabled, missing photos return 403 `avatar_required` on join and create. The flag defaults to false |
@@ -143,6 +143,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 ## Operator actions
 
 - Follow the [production backup and rollout instructions](archive/tasks-done.md#t01d-request-policy-examples) before rebuilding the API. The archive also contains the [Firebase/APNs setup](archive/tasks-done.md#t15d-firebase-and-apns-rollout).
+- For T01e, run `docker network inspect traefik --format '{{range .IPAM.Config}}{{println .Subnet}}{{end}}'` on the droplet. Set `TRUSTED_PROXY_IPS` to that CIDR only if every peer on the subnet is trusted. On a shared network with other peers, use Traefik's exact IP. After verifying the database backup, recreate the API with `docker compose -f docker-compose.prod.yml up -d --build app`.
 
 ## Open questions / blockers
 <!-- Agent records blockers here with the exact question. -->
@@ -154,6 +155,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T14d] Which screen showed "57w ago", and what timestamp value did the affected response contain? A redacted response containing just the timestamp and field name is sufficient for triage. **Screen and dates provided.** The timestamp field and raw value still need confirmation.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-08 — T01e — done
+
+- Trusted proxy configuration accepts scoped CIDRs and exact IPs. The integration fixture verifies separate auth rate limits for two clients behind one trusted proxy.
+- The CIDR regression failed before the fix. Focused tests, build, vet, and the race suite passed.
+- See Operator actions for the droplet configuration. Next requested task is T18a.
 
 ### 2026-12-08 — T17b — done
 

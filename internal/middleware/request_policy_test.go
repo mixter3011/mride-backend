@@ -75,3 +75,23 @@ func TestAuthRateLimitMiddleware(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, request(http.MethodPost, "/auth/signin", "192.0.2.2:1234").Code)
 	require.Equal(t, http.StatusNoContent, request(http.MethodPost, "/rides/nearby", "192.0.2.1:1234").Code)
 }
+
+func TestAuthRateLimitUsesClientIPBehindTrustedCIDR(t *testing.T) {
+	router := gin.New()
+	require.NoError(t, ConfigureTrustedProxies(router, "172.30.1.9/24"))
+	router.Use(AuthRateLimitMiddleware())
+	router.POST("/auth/signin", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	send := func(client string) int {
+		req := httptest.NewRequest(http.MethodPost, "/auth/signin", nil)
+		req.RemoteAddr = "172.30.1.8:1234"
+		req.Header.Set("X-Forwarded-For", client)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, req)
+		return response.Code
+	}
+	for range 20 {
+		require.Equal(t, http.StatusNoContent, send("192.0.2.11"))
+	}
+	require.Equal(t, http.StatusTooManyRequests, send("192.0.2.11"))
+	require.Equal(t, http.StatusNoContent, send("192.0.2.12"))
+}

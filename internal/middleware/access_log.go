@@ -11,14 +11,22 @@ import (
 	"github.com/google/uuid"
 )
 
-// ConfigureTrustedProxies permits forwarded client IPs only from explicit proxy addresses.
+// ConfigureTrustedProxies permits forwarded client IPs from configured proxy addresses and subnets.
 func ConfigureTrustedProxies(router *gin.Engine, value string) error {
 	var addresses []string
 	if strings.TrimSpace(value) != "" {
 		for _, entry := range strings.Split(value, ",") {
-			address, err := netip.ParseAddr(strings.TrimSpace(entry))
+			entry = strings.TrimSpace(entry)
+			if prefix, err := netip.ParsePrefix(entry); err == nil {
+				if prefix.Bits() == 0 || prefix.Addr().Is4In6() {
+					return fmt.Errorf("TRUSTED_PROXY_IPS requires a specific IPv4 or IPv6 subnet")
+				}
+				addresses = append(addresses, prefix.Masked().String())
+				continue
+			}
+			address, err := netip.ParseAddr(entry)
 			if err != nil || address.Zone() != "" || address.IsUnspecified() {
-				return fmt.Errorf("TRUSTED_PROXY_IPS must contain only comma-separated proxy IP addresses")
+				return fmt.Errorf("TRUSTED_PROXY_IPS must contain comma-separated IP addresses or CIDR subnets")
 			}
 			addresses = append(addresses, address.Unmap().String())
 		}
