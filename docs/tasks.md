@@ -202,6 +202,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Handoff notes (newest first; one entry per session)
 
+### 2026-12-08 — T07b — done
+
+- Reverified f2f619e with authenticated and email-verified upload requests, the size and MIME limits, per-user throttling, and the signed policy bindings. Focused tests, build, vet, and the full race-suite command passed.
+- Next requested task is T07c.
+- No open question. Kept pre-T07b at the original implementation baseline. S3 was verified with local fixtures.
+
 ### 2026-12-08 — T06e — done
 
 - Added the current-email gate to ride creation, joining, and avatar uploads, plus the /me flag. The regression reproduced the backend gap. Focused tests, build, vet, the full race suite, OpenAPI references, and the disposable PostgreSQL script checks passed.
