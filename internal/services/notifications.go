@@ -186,10 +186,7 @@ func (n *NotificationSvc) GetUserNotifications(userID uint, limit, offset int) (
 	for _, notification := range notifications {
 		notification.CreatedAt = notification.CreatedAt.UTC()
 		notification.UpdatedAt = notification.UpdatedAt.UTC()
-		items = append(items, models.NotificationListItem{
-			Notification:     notification,
-			TimestampUnknown: notification.CreatedAt.IsZero(),
-		})
+		items = append(items, notificationListItem(notification))
 	}
 
 	return &models.NotificationsResp{
@@ -308,10 +305,19 @@ func (n *NotificationSvc) CreateSubscriptionUpdatedNotification(subscriptionID, 
 }
 
 func (n *NotificationSvc) CreateChatNotification(recipientID, rideID, senderID uint, senderName string) error {
+	return n.createChatNotification(recipientID, rideID, senderID, senderName, "ride")
+}
+
+func (n *NotificationSvc) CreateSubscriptionChatNotification(recipientID, subscriptionID, senderID uint, senderName string) error {
+	return n.createChatNotification(recipientID, subscriptionID, senderID, senderName, "subscription")
+}
+
+func (n *NotificationSvc) createChatNotification(recipientID, rideID, senderID uint, senderName, kind string) error {
 	dataMap := map[string]interface{}{
-		"ride_id":     rideID,
-		"sender_id":   senderID,
-		"sender_name": senderName,
+		"conversation_kind": kind,
+		"ride_id":           rideID,
+		"sender_id":         senderID,
+		"sender_name":       senderName,
 	}
 
 	dataJSON, err := json.Marshal(dataMap)

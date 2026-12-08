@@ -54,7 +54,7 @@ func TestSubscriptionChatSvc_SendChatMessage_Success(t *testing.T) {
 	db.Create(&subscriptionSub)
 
 	mockWS.On("SendToUser", int(driver.ID), mock.AnythingOfType("WSMessage")).Return(nil)
-	mockNotif.On("CreateChatNotification", driver.ID, subscription.ID, subscriber.ID, subscriber.FullName).Return(nil)
+	mockNotif.On("CreateSubscriptionChatNotification", driver.ID, subscription.ID, subscriber.ID, subscriber.FullName).Return(nil)
 
 	resp, err := svc.SendChatMessage(subscriber.ID, subscription.ID, "Hello driver!")
 

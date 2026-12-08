@@ -35,7 +35,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T13b | Enforce the driver approval and approved RC plate match on ride creation | [ ] | T12d | `POST /rides` returns 403 `driver_not_verified` unless the caller is approved and the plate matches an approved RC. Store the approved vehicle linkage on new rides and resolve rollout for `POST /ride/create` |
 | T13c | Return approval-backed verification and validity dates to authorized passengers | [ ] | T13a, T13b | Only linked and currently approved vehicles receive the verified label. Responses contain only the label, vehicle model, masked plate, and available validity dates |
 | T14 | Notifications and chat list (T14a–T14d) | [~] | T04 | Tested timestamp and legacy row handling, typed notifications, grouping, deep links, and richer chat lists |
-| T14b | Add typed notification metadata and `deep_link` to the existing notification API | [ ] | T14a | List, read, read-all, and unread-count retain caller scope. Tests cover typed payloads and malformed legacy data |
+| T14b | Add typed notification metadata and `deep_link` to the existing notification API | [x] | T14a | List, read, read-all, and unread-count retain caller scope. Tests cover typed payloads and malformed legacy data |
 | T14c | Group consecutive unread chat notifications | [ ] | T14b | Tests cover boundaries across conversations, read rows, and other event types, plus consistent read counts |
 | T14d | Enrich chat lists and trace the reported "57w ago" display using an affected payload | [ ] | T14a, T07a | Chat list includes route, departure time, role, ride status, unread count, counterpart name, and `avatar_url`. Verify the relative age against the source timestamp and client parsing |
 | T16 | Backend hardening (T16a–T16e) | [~] | T06, T13 | Concurrent joins cannot overbook and authorization tests prevent cross-account access |
@@ -103,6 +103,12 @@ Full criteria, curl examples, and rollout notes are in [the completed-task archi
 Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
 
 ## Client contract changes (agent appends as it goes)
+
+- T14b adds optional typed `metadata` and a relative app `deep_link` to `GET /notifications`. Links identify rides, subscriptions, or their chats. Original notification types and JSON payloads remain available. Invalid JSON is returned as null. Legacy chat rows with ambiguous conversation kinds omit the link.
+
+  ```sh
+  curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/notifications"
+  ```
 
 - T07d adds nullable `avatar_url` to ride and recurring-ride user objects, including driver, joined passenger, and subscriber entries, and to the signup and sign-in user. Chat room rows use `avatar_url` for `other_user_id`. HTTP chat messages and their WebSocket copies use `sender.avatar_url`. Use initials when the field is null.
 - With `AVATAR_REQUIRED=true`, `POST /ride/create` and `POST /ride/:id/join` return HTTP 403 with `error.code=avatar_required` when an email-verified caller has no published photo. Send the caller through the existing avatar upload and confirmation flow, then retry. The default is `false`. [Avatar upload and confirmation examples](archive/tasks-done.md#t07b-avatar-upload-authorization).
@@ -232,6 +238,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T14d] Which screen showed "57w ago", and what timestamp value did the affected response contain? A redacted response containing just the timestamp and field name is sufficient for triage. **Screen and dates provided.** The timestamp field and raw value still need confirmation.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-08 — T14b — done
+
+- Added typed metadata and app links while preserving legacy data and caller scope. Focused tests, build, vet, and the full race suite passed.
+- Next requested task is T14c.
+- Legacy chat rows with an ambiguous conversation kind omit navigation.
 
 ### 2026-12-08 — T10d — done
 

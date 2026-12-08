@@ -377,6 +377,18 @@ paths:
                             message: {type: string}
                             data:
                               description: Legacy JSON payload, which may be null.
+                            metadata:
+                              type: object
+                              description: Present for recognized notification payloads.
+                              properties:
+                                ride_id: {type: integer, format: int64, minimum: 1}
+                                subscription_id: {type: integer, format: int64, minimum: 1}
+                                actor_id: {type: integer, format: int64, minimum: 1}
+                                actor_name: {type: string}
+                                action: {type: string}
+                            deep_link:
+                              type: string
+                              description: Relative app navigation target. Omitted when the destination cannot be identified.
                             read: {type: boolean}
                             created_at: {type: string, format: date-time, description: UTC creation time.}
                             updated_at: {type: string, format: date-time, description: UTC update time.}

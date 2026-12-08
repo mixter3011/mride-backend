@@ -24,9 +24,20 @@ type NotificationData struct {
 	ActionType string `json:"action_type,omitempty"`
 }
 
+// NotificationMetadata describes the recognized fields of a notification payload.
+type NotificationMetadata struct {
+	RideID         uint   `json:"ride_id,omitempty"`
+	SubscriptionID uint   `json:"subscription_id,omitempty"`
+	ActorID        uint   `json:"actor_id,omitempty"`
+	ActorName      string `json:"actor_name,omitempty"`
+	Action         string `json:"action,omitempty"`
+}
+
 type NotificationListItem struct {
 	Notification
-	TimestampUnknown bool `json:"timestamp_unknown,omitempty"`
+	Metadata         *NotificationMetadata `json:"metadata,omitempty"`
+	DeepLink         string                `json:"deep_link,omitempty"`
+	TimestampUnknown bool                  `json:"timestamp_unknown,omitempty"`
 }
 
 type NotificationsResp struct {

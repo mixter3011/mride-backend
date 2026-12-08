@@ -10,13 +10,17 @@ import (
 	"gorm.io/gorm"
 )
 
+type subscriptionChatNotifier interface {
+	CreateSubscriptionChatNotification(recipientID, subscriptionID, senderID uint, senderName string) error
+}
+
 type SubscriptionChatSvc struct {
 	db              *gorm.DB
 	webSocketSvc    WebSocketInterface
-	notificationSvc NotificationSvcInterface
+	notificationSvc subscriptionChatNotifier
 }
 
-func NewSubscriptionChatSvc(db *gorm.DB, webSocketSvc WebSocketInterface, notificationSvc NotificationSvcInterface) *SubscriptionChatSvc {
+func NewSubscriptionChatSvc(db *gorm.DB, webSocketSvc WebSocketInterface, notificationSvc subscriptionChatNotifier) *SubscriptionChatSvc {
 	if err := db.AutoMigrate(&models.SubscriptionChat{}, &models.SubscriptionChatReadStatus{}); err != nil {
 		log.Printf("Failed to auto-migrate subscription chat models: %v", err)
 	}
@@ -332,7 +336,7 @@ func (s *SubscriptionChatSvc) broadcastChatMessage(subscriptionID, senderID uint
 			}
 
 			if s.notificationSvc != nil {
-				if err := s.notificationSvc.CreateChatNotification(participantID, subscriptionID, senderID, message.Sender.FullName); err != nil {
+				if err := s.notificationSvc.CreateSubscriptionChatNotification(participantID, subscriptionID, senderID, message.Sender.FullName); err != nil {
 					log.Printf("Failed to create subscription chat notification for user %d: %v", participantID, err)
 				}
 			}

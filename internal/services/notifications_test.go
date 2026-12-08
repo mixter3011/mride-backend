@@ -102,6 +102,10 @@ func (m *MockNotificationSvc) CreateChatNotification(recipientID, rideID, sender
 	return args.Error(0)
 }
 
+func (m *MockNotificationSvc) CreateSubscriptionChatNotification(recipientID, subscriptionID, senderID uint, senderName string) error {
+	return m.Called(recipientID, subscriptionID, senderID, senderName).Error(0)
+}
+
 func (m *MockNotificationSvc) MarkAsRead(userID, notificationID uint) error {
 	args := m.Called(userID, notificationID)
 	return args.Error(0)
