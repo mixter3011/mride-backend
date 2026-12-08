@@ -70,6 +70,11 @@ func Assess(ctx context.Context, provider VerificationProvider, document Documen
 		return Assessment{Status: Submitted}, ErrProviderUnavailable
 	}
 
+	return AssessEvidence(document.Kind, evidence, vehiclePlate, now), nil
+}
+
+// AssessEvidence derives review findings from already extracted evidence.
+func AssessEvidence(kind DocumentKind, evidence Evidence, vehiclePlate string, now time.Time) Assessment {
 	result := Assessment{Status: NeedsReview}
 	expiry, err := time.Parse(time.DateOnly, evidence.ExpiryDate)
 	year, month, day := now.In(indiaTime).Date()
@@ -81,7 +86,7 @@ func Assess(ctx context.Context, provider VerificationProvider, document Documen
 		result.Reasons = append(result.Reasons, DocumentExpired)
 	}
 
-	if document.Kind == Registration {
+	if kind == Registration {
 		plate := NormalizePlate(evidence.Plate)
 		switch {
 		case plate == "":
@@ -90,7 +95,7 @@ func Assess(ctx context.Context, provider VerificationProvider, document Documen
 			result.Reasons = append(result.Reasons, PlateMismatch)
 		}
 	}
-	return result, nil
+	return result
 }
 
 // NormalizePlate folds ASCII letters to uppercase and removes spaces and

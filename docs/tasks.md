@@ -28,7 +28,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T11d | Add authenticated document submission with ownership and upload verification | [x] | T11b, T11c | Submit verifies the caller's uploaded objects, records the submission and audit event atomically, and advances the status to `submitted`. Tests cover cross-account access and confirm that passenger responses and logs omit raw numbers |
 | T12 | Driver verification v1 (T12a–T12e): open-source OCR, rule checks, admin review, and expiry reminders | [~] | T11 | Sample fixture tests cover extraction and rule checks. Provider errors leave submissions pending. A verified label requires admin approval or a real verification provider |
 | T12b | Implement the open-source OCR sidecar and Go adapter | [x] | T12a | Local sample fixtures extract name, number, expiry, and plate. Test unreadable input, bounded execution, and provider failure |
-| T12c | Connect OCR and the remaining verification rules to driver submissions | [ ] | T11d, T12b | Check document formats, fuzzy name matching, cross-account duplicate hashes, blur, and screenshots. Persist findings for `needs_review` while keeping OCR-only submissions publicly `submitted`. Provider failures remain eligible for retry |
+| T12c | Connect OCR and the remaining verification rules to driver submissions | [x] | T11d, T12b | Check document formats, fuzzy name matching, cross-account duplicate hashes, blur, and screenshots. Persist findings for `needs_review` while keeping OCR-only submissions publicly `submitted`. Provider failures remain eligible for retry |
 | T12d | Add feature-flagged admin endpoints to list, approve, and reject documents and remove avatars | [ ] | T12c, T07c | Tests cover the flag, admin authorization, approval and rejection, and avatar removal |
 | T12e | Add the nightly driver document expiry job | [ ] | T12d | Tests use a fake clock to cover expiry and repeat-safe reminders at 14, 7, and 1 days |
 | T13 | Ride creation gate and passenger verification summary (T13a–T13c) | [~] | T12 | Creation requires approval and a matching approved RC plate. Passenger access and response tests cover cross-ride requests and exclude raw images, document numbers, dates of birth, and addresses |
@@ -103,6 +103,8 @@ Full criteria, curl examples, and rollout notes are in [the completed-task archi
 Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
 
 ## Client contract changes (agent appends as it goes)
+
+- T12c adds background OCR review for stored driver documents. OCR findings are internal and the owner-facing status stays `submitted` until a manual decision. Provider failures stay pending for retry.
 
 - T12b adds an internal OCR contract for the Go verification adapter. The private sidecar accepts `POST /extract` with an image or PDF body, `Content-Type`, and `X-Document-Kind`. It returns the recognized name, number, expiry date, and plate where available. Evidence is used for manual review. Unreadable fields may be empty. The adapter reports provider failures as `verification provider unavailable`.
 
@@ -224,6 +226,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Operator actions
 
+- For T12c, grant the API IAM user `s3:GetObject` on `driver-documents/`, configure `DRIVER_OCR_ENDPOINT=http://driver-ocr:8081/extract`, and use the combined Compose configuration after verifying a fresh database backup. Startup applies migration `000014`. The worker retries failed reads and OCR calls after five minutes. Image blur and screenshot flags are heuristics. PDFs use first-page OCR and go to manual image-quality review.
+
+  ```sh
+  docker compose -f docker-compose.prod.yml -f docker-compose.ocr.yml up -d --build app driver-ocr
+  ```
+
 - T12b provides a standalone OCR Compose service on an isolated Docker network. For local verification, run the fixture tests with Tesseract, its English data, and Poppler's `pdftoppm` on `PATH`. The worker processes one document at a time, accepts up to 10 MiB, and gives extraction up to 15 seconds. PDFs use the first page and images use English OCR. [Tesseract CLI](https://tesseract-ocr.github.io/tessdoc/Command-Line-Usage), [Poppler rendering options](https://manpages.debian.org/bookworm/poppler-utils/pdftoppm.1.en.html).
 
   ```sh
@@ -304,6 +312,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T14d] Which JSON field and raw timestamp did the affected Notifications item use for "57w ago"? Please provide the redacted field and value, plus the Flutter parsing and formatting expression if available. The reported Oct 23–28 dates are consistent with 57 full weeks on Dec 2, 2026 if the rows date to 2025. The actual item and parser are unverified.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-09 — T12c — done
+
+- Added retryable OCR and internal review findings while preserving public submitted status. Focused tests, build, vet, the full race suite, disposable PostgreSQL 15, and synthetic Compose rendering passed.
+- Next requested task is T12d.
+- Image quality flags are heuristic. PDF image quality goes to manual review.
 
 ### 2026-12-09 — T12b — done
 

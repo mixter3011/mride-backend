@@ -60,10 +60,13 @@ services:
       - "traefik.http.middlewares.redirect-to-https.redirectscheme.scheme=https"
     networks:
       - traefik
+      - driver_ocr
 
 volumes:
   postgres_data:
 
 networks:
+  driver_ocr:
+    internal: true
   traefik:
     external: true

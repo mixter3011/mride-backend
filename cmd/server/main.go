@@ -18,6 +18,7 @@ import (
 	"mride-backend/internal/middleware"
 	"mride-backend/internal/services"
 	"mride-backend/internal/utils"
+	"mride-backend/internal/verification"
 
 	"github.com/gin-gonic/gin"
 )
@@ -77,6 +78,7 @@ func main() {
 	}
 	var driverDocumentUploads *services.DriverDocumentUploads
 	var driverSubmissions *services.DriverSubmissions
+	var driverReviews *services.DriverReviews
 	if documentStorage != nil {
 		driverDocumentUploads = services.NewDriverDocumentUploads(database, documentStorage)
 		if cfg.DriverDocKey != "" {
@@ -85,6 +87,13 @@ func main() {
 				log.Fatal(err)
 			}
 			driverSubmissions = services.NewDriverSubmissions(database, documentStorage, numbers)
+			if cfg.DriverOCREndpoint != "" {
+				provider, err := verification.NewOCRProvider(cfg.DriverOCREndpoint)
+				if err != nil {
+					log.Fatal(err)
+				}
+				driverReviews = services.NewDriverReviews(database, documentStorage, provider, numbers)
+			}
 		}
 	}
 
@@ -332,6 +341,25 @@ func main() {
 		}()
 	}
 	defer stopLifecycle()
+	reviewsDone := make(chan struct{})
+	go func() {
+		defer close(reviewsDone)
+		if driverReviews == nil {
+			return
+		}
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for lifecycleCtx.Err() == nil {
+			if err := driverReviews.Sweep(lifecycleCtx, time.Now()); err != nil && lifecycleCtx.Err() == nil {
+				slog.Warn("driver document review sweep failed")
+			}
+			select {
+			case <-lifecycleCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
 	lifecycleDone := make(chan struct{})
 	go func() {
 		defer close(lifecycleDone)
@@ -364,6 +392,7 @@ func main() {
 	stopLifecycle()
 	webSocketSvc.Shutdown()
 	<-lifecycleDone
+	<-reviewsDone
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
