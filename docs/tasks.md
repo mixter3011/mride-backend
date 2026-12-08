@@ -157,6 +157,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Handoff notes (newest first; one entry per session)
 
+### 2026-12-08 — T06b — done
+
+- Reverified the normalized-email conflicts and redacted legacy audit in 4418b9f. Build, vet, and the full race suite passed.
+- Next requested task is T06c.
+- No open question. The existing pre-T06b tag remains the baseline for the implementation.
+
 ### 2026-12-08 — T18b — done
 
 - Added a dedicated staging Compose project, private PostgreSQL network and volume, staging hostname, and an operator runbook.
