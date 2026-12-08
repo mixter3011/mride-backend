@@ -61,7 +61,9 @@ func TestAvatarPublicationAndCleanup(t *testing.T) {
 	require.NoError(t, db.Create(&owner).Error)
 	require.NoError(t, db.Create(&other).Error)
 	oldKey := "avatars/1/123.webp"
-	require.NoError(t, db.Model(&owner).Updates(map[string]any{"avatar_key": oldKey, "avatar_source": "upload"}).Error)
+	require.NoError(t, db.Table("users").Where("id = ?", owner.ID).Updates(map[string]any{
+		"avatar_key": oldKey, "avatar_source": "upload", "avatar_updated_at": now,
+	}).Error)
 	var pngData bytes.Buffer
 	require.NoError(t, png.Encode(&pngData, image.NewNRGBA(image.Rect(0, 0, 300, 270))))
 	uploadID := uuid.NewString()

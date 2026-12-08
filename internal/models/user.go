@@ -17,8 +17,13 @@ type User struct {
 	RefreshTokenExpiry time.Time `json:"-"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
+	AvatarKey          *string   `gorm:"->;-:migration" json:"-"`
+	AvatarSource       string    `gorm:"->;-:migration" json:"-"`
+	AvatarURL          *string   `gorm:"-" json:"avatar_url"`
 }
 
+// UserProfile provides the writable avatar metadata used by publication.
+// Migration 000003 owns these columns. Ordinary user reads use read-only fields.
 type UserProfile struct {
 	User
 	AvatarKey       *string    `json:"-"`

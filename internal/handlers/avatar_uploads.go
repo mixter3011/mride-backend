@@ -11,6 +11,25 @@ import (
 	"github.com/google/uuid"
 )
 
+func RequireAvatar(auth *services.AuthSvc, required bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if required {
+			hasAvatar, err := auth.HasPublishedAvatar(c.Request.Context(), c.GetInt("user_id"))
+			if err != nil {
+				c.Abort()
+				avatarUploadError(c, http.StatusServiceUnavailable, "avatar_status_unavailable", "Could not check your profile photo")
+				return
+			}
+			if !hasAvatar {
+				c.Abort()
+				avatarUploadError(c, http.StatusForbidden, "avatar_required", "Upload a profile photo to continue")
+				return
+			}
+		}
+		c.Next()
+	}
+}
+
 func NewAvatarUploadHandler(avatars *services.AvatarUploads) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")

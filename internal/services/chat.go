@@ -79,12 +79,10 @@ func (c *ChatSvc) SendChatMessage(userID, rideID uint, message string) (*models.
 		CreatedAt: chatMessage.CreatedAt,
 		IsMine:    true,
 		IsRead:    false,
-		Sender: struct {
-			ID       uint   `json:"id"`
-			FullName string `json:"full_name"`
-		}{
-			ID:       sender.ID,
-			FullName: sender.FullName,
+		Sender: models.ChatSender{
+			ID:        sender.ID,
+			FullName:  sender.FullName,
+			AvatarURL: sender.AvatarURL,
 		},
 	}
 
@@ -133,12 +131,10 @@ func (c *ChatSvc) GetChatHistory(userID, rideID uint, limit, offset int) (*model
 			CreatedAt: msg.CreatedAt,
 			IsMine:    msg.SenderID == userID,
 			IsRead:    isRead,
-			Sender: struct {
-				ID       uint   `json:"id"`
-				FullName string `json:"full_name"`
-			}{
-				ID:       msg.Sender.ID,
-				FullName: msg.Sender.FullName,
+			Sender: models.ChatSender{
+				ID:        msg.Sender.ID,
+				FullName:  msg.Sender.FullName,
+				AvatarURL: msg.Sender.AvatarURL,
 			},
 		}
 	}
@@ -286,6 +282,7 @@ func (c *ChatSvc) buildChatRoomInfo(userID uint, ride models.Ride, isDriver bool
 
 	var otherUserID uint
 	var otherUserName string
+	var otherUserAvatarURL *string
 
 	if isDriver {
 		var targetPassenger models.RidePassenger
@@ -299,12 +296,14 @@ func (c *ChatSvc) buildChatRoomInfo(userID uint, ride models.Ride, isDriver bool
 
 		otherUserID = targetPassenger.PassengerID
 		otherUserName = targetPassenger.Passenger.FullName
+		otherUserAvatarURL = targetPassenger.Passenger.AvatarURL
 	} else {
 		if ride.User.ID == 0 {
 			c.db.Preload("User").First(&ride, ride.ID)
 		}
 		otherUserID = ride.UserID
 		otherUserName = ride.User.FullName
+		otherUserAvatarURL = ride.User.AvatarURL
 	}
 
 	var lastMessage string
@@ -340,6 +339,7 @@ func (c *ChatSvc) buildChatRoomInfo(userID uint, ride models.Ride, isDriver bool
 		RideID:          ride.ID,
 		OtherUserID:     otherUserID,
 		OtherUserName:   otherUserName,
+		AvatarURL:       otherUserAvatarURL,
 		LastMessage:     lastMessage,
 		LastMessageTime: lastMessageTime,
 		LastMessageRead: lastMessageRead,

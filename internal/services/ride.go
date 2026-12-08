@@ -578,7 +578,7 @@ func (r *RideSvc) getJoinedRidesDetailed(userID uint) ([]models.RideResp, error)
 
 func (r *RideSvc) getJoinedUsers(rideID uint) ([]models.User, error) {
 	var users []models.User
-	err := r.db.Joins("JOIN ride_passengers ON users.id = ride_passengers.passenger_id").
+	err := r.db.Select("users.*").Joins("JOIN ride_passengers ON users.id = ride_passengers.passenger_id").
 		Where("ride_passengers.ride_id = ? AND ride_passengers.status = ?", rideID, "active").
 		Find(&users).Error
 

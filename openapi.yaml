@@ -13,6 +13,29 @@ x-request-policy:
     refillPerSecond: 1
     response:
       $ref: '#/components/responses/AuthRateLimited'
+x-avatar-urls:
+  description: >
+    User objects include a nullable avatar_url. Chat room rows use avatar_url for
+    the user identified by other_user_id. Chat messages use sender.avatar_url,
+    including messages delivered over the existing WebSocket.
+  field:
+    $ref: '#/components/schemas/AvatarURL'
+  rideCards: [/ride/create, /rides/my, /rides/all, /rides/nearby, /rides/search]
+  subscriptionCards:
+    - /subscription/create
+    - /subscription/{id}
+    - /subscriptions/my
+    - /subscriptions/subscribed
+    - /subscriptions/all
+    - /subscriptions/nearby
+    - /subscriptions/search
+  chatRooms: [/chat/active, /chat/expired, /subscription-chats]
+  chatMessages:
+    - /ride/{id}/chat/send
+    - /ride/{id}/chat/history
+    - /subscription/{id}/chat/send
+    - /subscription/{id}/chat/history
+  authUsers: [/auth/signup, /auth/signin, /auth/profile, /me]
 paths:
   /places/settings:
     get:
@@ -183,6 +206,7 @@ paths:
   /ride/create:
     post:
       summary: Create a ride
+      description: A published profile photo is required when the operator sets AVATAR_REQUIRED=true.
       security:
         - bearerAuth: []
       requestBody:
@@ -202,22 +226,23 @@ paths:
                 departure_time: {type: string, format: date-time}
       responses:
         '200':
-          description: Ride created. The data field contains the ride and driver details.
+          description: Ride created. data.driver includes avatar_url.
         '400':
           description: Invalid ride details or the ride could not be created.
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '403':
-          $ref: '#/components/responses/EmailVerificationRequired'
+          $ref: '#/components/responses/RideVerificationRequired'
         '503':
-          $ref: '#/components/responses/EmailVerificationUnavailable'
+          $ref: '#/components/responses/RideVerificationUnavailable'
   /ride/{id}/join:
     post:
       summary: Reserve a seat on a ride
       description: >
         Requires an active ride with an available seat. If requests compete for
         the last seat, only one succeeds. An existing active membership prevents
-        the same passenger from joining again.
+        the same passenger from joining again. A published profile photo is
+        required when the operator sets AVATAR_REQUIRED=true.
       security:
         - bearerAuth: []
       parameters:
@@ -247,9 +272,39 @@ paths:
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '403':
-          $ref: '#/components/responses/EmailVerificationRequired'
+          $ref: '#/components/responses/RideVerificationRequired'
         '503':
-          $ref: '#/components/responses/EmailVerificationUnavailable'
+          $ref: '#/components/responses/RideVerificationUnavailable'
+  /chat/active:
+    get:
+      summary: List the caller's active ride chat rooms
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/ChatRooms'
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+  /chat/expired:
+    get:
+      summary: List the caller's expired and completed ride chat rooms
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/ChatRooms'
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+  /subscription-chats:
+    get:
+      summary: List the caller's recurring ride chat rooms
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/ChatRooms'
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
   /push/register:
     post:
       summary: Register or refresh a push device token
@@ -445,7 +500,12 @@ paths:
                       required: [ride, driver, available_seats, has_passengers, is_live]
                       properties:
                         ride: {type: object}
-                        driver: {type: object}
+                        driver:
+                          type: object
+                          required: [avatar_url]
+                          properties:
+                            avatar_url:
+                              $ref: '#/components/schemas/AvatarURL'
                         available_seats: {type: integer}
                         has_passengers: {type: boolean}
                         match_score: {type: number}
@@ -1082,6 +1142,55 @@ components:
             $ref: '#/components/schemas/RequestPolicyError'
           example:
             error: {code: verification_unavailable, message: Email verification temporarily unavailable}
+    RideVerificationRequired:
+      description: Verify the account email or upload the profile photo required by the operator.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RequestPolicyError'
+          examples:
+            email:
+              value:
+                error: {code: email_verification_required, message: Verify your institute email address to continue}
+            avatar:
+              value:
+                error: {code: avatar_required, message: Upload a profile photo to continue}
+    RideVerificationUnavailable:
+      description: The API could not check email verification or the published avatar.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RequestPolicyError'
+          examples:
+            email:
+              value:
+                error: {code: verification_unavailable, message: Email verification temporarily unavailable}
+            avatar:
+              value:
+                error: {code: avatar_status_unavailable, message: Could not check your profile photo}
+    ChatRooms:
+      description: Chat rooms visible to the caller with the other user's photo for each room.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              message: {type: string}
+              data:
+                type: object
+                properties:
+                  count: {type: integer}
+                  chat_rooms:
+                    type: array
+                    nullable: true
+                    items:
+                      type: object
+                      required: [other_user_id, other_user_name, avatar_url]
+                      properties:
+                        other_user_id: {type: integer, format: int64}
+                        other_user_name: {type: string}
+                        avatar_url:
+                          $ref: '#/components/schemas/AvatarURL'
     EmailDomainNotAllowed:
       description: The request or account email does not meet the institute email policy.
       content:
@@ -1149,6 +1258,11 @@ components:
         to the refresh endpoint. Rotating sessions issue 15-minute access tokens.
         Existing non-rotating sessions keep the 24-hour access-token lifetime.
   schemas:
+    AvatarURL:
+      type: string
+      format: uri
+      nullable: true
+      description: Published avatar URL on the configured CDN. Use initials when null.
     PlacePoint:
       type: object
       required: [address, latitude, longitude]

@@ -70,12 +70,10 @@ func (s *SubscriptionChatSvc) SendChatMessage(userID, subscriptionID uint, messa
 		CreatedAt: chatMessage.CreatedAt,
 		IsMine:    true,
 		IsRead:    false,
-		Sender: struct {
-			ID       uint   `json:"id"`
-			FullName string `json:"full_name"`
-		}{
-			ID:       sender.ID,
-			FullName: sender.FullName,
+		Sender: models.ChatSender{
+			ID:        sender.ID,
+			FullName:  sender.FullName,
+			AvatarURL: sender.AvatarURL,
 		},
 	}
 
@@ -124,12 +122,10 @@ func (s *SubscriptionChatSvc) GetChatHistory(userID, subscriptionID uint, limit,
 			CreatedAt: msg.CreatedAt,
 			IsMine:    msg.SenderID == userID,
 			IsRead:    isRead,
-			Sender: struct {
-				ID       uint   `json:"id"`
-				FullName string `json:"full_name"`
-			}{
-				ID:       msg.Sender.ID,
-				FullName: msg.Sender.FullName,
+			Sender: models.ChatSender{
+				ID:        msg.Sender.ID,
+				FullName:  msg.Sender.FullName,
+				AvatarURL: msg.Sender.AvatarURL,
 			},
 		}
 	}
@@ -203,6 +199,7 @@ func (s *SubscriptionChatSvc) buildChatRoomInfo(userID uint, sub models.RideSubs
 
 	var otherUserID uint
 	var otherUserName string
+	var otherUserAvatarURL *string
 
 	if isDriver {
 		var subscriber models.SubscriptionSubscriber
@@ -216,12 +213,14 @@ func (s *SubscriptionChatSvc) buildChatRoomInfo(userID uint, sub models.RideSubs
 
 		otherUserID = subscriber.SubscriberID
 		otherUserName = subscriber.Subscriber.FullName
+		otherUserAvatarURL = subscriber.Subscriber.AvatarURL
 	} else {
 		if sub.User.ID == 0 {
 			s.db.Preload("User").First(&sub, sub.ID)
 		}
 		otherUserID = sub.UserID
 		otherUserName = sub.User.FullName
+		otherUserAvatarURL = sub.User.AvatarURL
 	}
 
 	var lastMessage string
@@ -255,6 +254,7 @@ func (s *SubscriptionChatSvc) buildChatRoomInfo(userID uint, sub models.RideSubs
 		SubscriptionID:  sub.ID,
 		OtherUserID:     otherUserID,
 		OtherUserName:   otherUserName,
+		AvatarURL:       otherUserAvatarURL,
 		LastMessage:     lastMessage,
 		LastMessageTime: lastMessageTime,
 		LastMessageRead: lastMessageRead,

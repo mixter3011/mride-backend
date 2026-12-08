@@ -53,6 +53,9 @@ func main() {
 	if err != nil {
 		log.Fatal("Failed to connect to database:", err)
 	}
+	if err := avatarURLs.RegisterUserQueries(database); err != nil {
+		log.Fatal(err)
+	}
 	avatarStorage, err := services.NewS3Uploads(cfg.AWSRegion, cfg.AvatarS3Bucket, cfg.AWSAccessKeyID, cfg.AWSSecretAccessKey)
 	if err != nil {
 		log.Fatal(err)
@@ -182,6 +185,7 @@ func main() {
 	handlers.RegisterPasswordRecovery(r, authSvc, otpSvc, emailPolicy)
 
 	recentEmail := middleware.RequireRecentEmailVerification(authSvc, reverifyPeriod)
+	requireAvatar := handlers.RequireAvatar(authSvc, cfg.AvatarRequired)
 	protected := r.Group("/", middleware.AuthMiddleware(jwtSvc), recentEmail)
 	handlers.RegisterAvatarPublication(protected, avatarPublisher)
 	handlers.RegisterSavedPlaces(protected, services.NewSavedPlacesSvc(database))
@@ -205,11 +209,11 @@ func main() {
 		protected.POST("/update/phone/confirm-update", authHandler.ConfirmPhoneUpdate)
 		protected.PUT("/update/location", authHandler.UpdateLocation)
 
-		protected.POST("/ride/create", rideHandler.CreateRide)
+		protected.POST("/ride/create", requireAvatar, rideHandler.CreateRide)
 		protected.GET("/rides/my", rideHandler.GetMyRides)
 		protected.GET("/rides/history", handlers.NewRideHistoryHandler(rideSvc))
 		protected.GET("/rides/:id/driver-verification", handlers.NewRideDriverVerificationHandler(rideSvc))
-		protected.POST("/ride/:id/join", rideHandler.JoinRide)
+		protected.POST("/ride/:id/join", requireAvatar, rideHandler.JoinRide)
 		protected.DELETE("/ride/:id/delete", rideHandler.DeleteRide)
 		protected.DELETE("/ride/:id/leave", rideHandler.LeaveRide)
 		protected.GET("/rides/search", rideHandler.SearchRides)

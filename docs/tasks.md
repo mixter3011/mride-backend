@@ -19,8 +19,8 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 |---|---|---|---|---|
 | T01e | Let `TRUSTED_PROXY_IPS` accept the Traefik network CIDR, or pin Traefik's IP in compose | [x] | T01b | Test with a CIDR; the auth rate limiter keys on the real client IP, not the proxy IP |
 | T06e | `email_verified` gate: still issue sessions for compatibility, but unverified accounts cannot join/create rides or upload photos; `/me` returns `email_verified`; operator-run SQL script grandfathers existing allowed-domain users | [x] | T06c, T06d | Tests for each blocked route; the script is read-only until the operator runs it |
-| T07 | Upload-only avatars (T07a–T07d) | [~] | T04 | Authenticated upload after OTP verification, validated and processed images, deletion, avatar URLs in user payloads, optional ride gate |
-| T07d | Return the CDN URL in remaining user payloads and add optional `AVATAR_REQUIRED` ride gate | [ ] | T07c | Chat lists, ride cards, passengers, and remaining user payloads include `avatar_url`. When enabled, missing photos return 403 `avatar_required` on join and create. The flag defaults to false |
+| T07 | Upload-only avatars (T07a–T07d) | [x] | T04 | Authenticated upload after OTP verification, validated and processed images, deletion, avatar URLs in user payloads, optional ride gate |
+| T07d | Return the CDN URL in remaining user payloads and add optional `AVATAR_REQUIRED` ride gate | [x] | T07c | Chat lists, ride cards, passengers, and remaining user payloads include `avatar_url`. When enabled, missing photos return 403 `avatar_required` on join and create. The flag defaults to false |
 | T08 | ON HOLD: Google-based avatar sources (Workspace directory via service account, Google ID-token import, Gravatar). Waiting for the university to approve domain-wide delegation. Do not start. | [-] | T07 | — |
 | T11 | Driver documents (T11a–T11d): schema, private uploads, submission, status, encryption, and audit | [~] | T07 | Tested private upload and submission flow. Raw document numbers never appear in logs or passenger responses |
 | T11b | Add authenticated upload URLs for the private driver-document bucket | [ ] | T11a, T07 | Short-lived upload authorization is scoped to the caller and enforces the 10 MB limit and JPEG, PNG, or PDF content types. Mock-storage tests cover accepted and rejected requests |
@@ -104,6 +104,31 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Client contract changes (agent appends as it goes)
 
+- T07d adds nullable `avatar_url` to ride and recurring-ride user objects, including driver, joined passenger, and subscriber entries, and to the signup and sign-in user. Chat room rows use `avatar_url` for `other_user_id`. HTTP chat messages and their WebSocket copies use `sender.avatar_url`. Use initials when the field is null.
+- With `AVATAR_REQUIRED=true`, `POST /ride/create` and `POST /ride/:id/join` return HTTP 403 with `error.code=avatar_required` when an email-verified caller has no published photo. Send the caller through the existing avatar upload and confirmation flow, then retry. The default is `false`. [Avatar upload and confirmation examples](archive/tasks-done.md#t07b-avatar-upload-authorization).
+
+  Exercise the changed responses with fixture accounts, IDs, a future ride JSON body, and a valid recurring subscription JSON body. Use `SIGNUP_JSON` and `SIGNIN_JSON` for fixture request files.
+
+  ```sh
+  api() { curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "$@"; }
+  points='from_lat=28.4&from_lng=77.3&to_lat=28.5&to_lng=77.4&radius=5'
+  for path in /rides/my /rides/all /rides/search "/rides/nearby?$points" \
+      "/subscription/${SUBSCRIPTION_ID}" /subscriptions/my /subscriptions/subscribed \
+      /subscriptions/all /subscriptions/search "/subscriptions/nearby?$points" \
+      /chat/active /chat/expired /subscription-chats /me /auth/profile; do
+    api "${API_BASE_URL}$path"
+  done
+  for chat in "/ride/${RIDE_ID}/chat" "/subscription/${SUBSCRIPTION_ID}/chat"; do
+    api "${API_BASE_URL}${chat}/history"
+    api -H 'Content-Type: application/json' --data '{"message":"Fixture message"}' "${API_BASE_URL}${chat}/send"
+  done
+  curl -i -H 'Content-Type: application/json' --data-binary "@${SIGNUP_JSON}" "${API_BASE_URL}/auth/signup"
+  curl -i -H 'Content-Type: application/json' --data-binary "@${SIGNIN_JSON}" "${API_BASE_URL}/auth/signin"
+  api -H 'Content-Type: application/json' --data-binary "@${RIDE_JSON}" "${API_BASE_URL}/ride/create"
+  api -X POST "${API_BASE_URL}/ride/${RIDE_ID}/join"
+  api -H 'Content-Type: application/json' --data-binary "@${SUBSCRIPTION_JSON}" "${API_BASE_URL}/subscription/create"
+  ```
+
 - T06e adds `data.email_verified` to `GET /me`. It indicates that the current address has a verification record. When `REVERIFY_DAYS` is positive, an older record may still require a fresh OTP.
 - T06e returns HTTP 403 with `error.code=email_verification_required` on ride creation, ride joining, avatar upload authorization, and avatar confirmation until the account verifies its current email. Signup and sign-in still issue sessions. On this error, use the existing email OTP flow and retry the action. [Email OTP request and confirmation examples](archive/tasks-done.md#t06c-otp-verification-examples).
 
@@ -159,6 +184,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Operator actions
 
+- For T07d, keep `AVATAR_REQUIRED=false` during rollout. Verify a signed-in account can upload and confirm a photo and that its `avatar_url` loads from the configured CDN. To opt in, set `AVATAR_REQUIRED=true` in the production API environment and recreate the API after confirming a fresh backup using the linked rollout instructions.
+
+  ```sh
+  docker compose -f docker-compose.prod.yml up -d --build app
+  ```
+
 - For T06e, run the SQL from the production repository checkout before enabling the new API build. The production database needs startup migration `000008` from T06d. If the table is missing, roll out T06d using the existing backup and rollout instructions before continuing. Export the deployed API's `ALLOWED_EMAIL_DOMAINS` in your shell and keep the same UTC cutoff across preview and all apply batches.
 
   ```sh
@@ -201,6 +232,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T14d] Which screen showed "57w ago", and what timestamp value did the affected response contain? A redacted response containing just the timestamp and field name is sufficient for triage. **Screen and dates provided.** The timestamp field and raw value still need confirmation.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-08 — T07d — done
+
+- Added nullable CDN URLs to ride, subscription, auth, and chat user payloads and the optional ride photo gate. The nearby regression reproduced the missing field. The full suite exposed a legacy-schema join regression, which was fixed and reverified.
+- Requested avatar batch complete. See Client contract changes and Operator actions for optional rollout.
+- No open question. Focused tests, build, vet, the full race suite, OpenAPI references, and synthetic Compose rendering passed. Live CDN and production rollout remain operator checks.
 
 ### 2026-12-08 — T07c — done
 

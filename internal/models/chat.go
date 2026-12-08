@@ -36,18 +36,21 @@ type SendChatMessageReq struct {
 	Message string `json:"message" binding:"required,min=1,max=500"`
 }
 
+type ChatSender struct {
+	ID        uint    `json:"id"`
+	FullName  string  `json:"full_name"`
+	AvatarURL *string `json:"avatar_url"`
+}
+
 type ChatMessageResp struct {
-	ID        uint      `json:"id"`
-	RideID    uint      `json:"ride_id"`
-	SenderID  uint      `json:"sender_id"`
-	Message   string    `json:"message"`
-	CreatedAt time.Time `json:"created_at"`
-	IsMine    bool      `json:"is_mine"`
-	IsRead    bool      `json:"is_read"`
-	Sender    struct {
-		ID       uint   `json:"id"`
-		FullName string `json:"full_name"`
-	} `json:"sender"`
+	ID        uint       `json:"id"`
+	RideID    uint       `json:"ride_id"`
+	SenderID  uint       `json:"sender_id"`
+	Message   string     `json:"message"`
+	CreatedAt time.Time  `json:"created_at"`
+	IsMine    bool       `json:"is_mine"`
+	IsRead    bool       `json:"is_read"`
+	Sender    ChatSender `json:"sender"`
 }
 
 type GetChatHistoryResp struct {
@@ -59,6 +62,7 @@ type ChatRoomInfo struct {
 	RideID          uint      `json:"ride_id"`
 	OtherUserID     uint      `json:"other_user_id"`
 	OtherUserName   string    `json:"other_user_name"`
+	AvatarURL       *string   `json:"avatar_url"`
 	LastMessage     string    `json:"last_message"`
 	LastMessageTime time.Time `json:"last_message_time"`
 	LastMessageRead bool      `json:"last_message_read"`

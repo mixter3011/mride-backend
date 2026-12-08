@@ -27,6 +27,7 @@ type Config struct {
 	AllowedEmailDomains string
 	TestEmailAllowlist  string
 	AvatarCDNBaseURL    string
+	AvatarRequired      bool
 	ReverifyDays        string
 	AvatarS3Bucket      string
 	AWSRegion           string
@@ -69,6 +70,7 @@ func Load() *Config {
 		AllowedEmailDomains: os.Getenv("ALLOWED_EMAIL_DOMAINS"),
 		TestEmailAllowlist:  os.Getenv("TEST_EMAIL_ALLOWLIST"),
 		AvatarCDNBaseURL:    os.Getenv("AVATAR_CDN_BASE_URL"),
+		AvatarRequired:      strings.EqualFold(strings.TrimSpace(os.Getenv("AVATAR_REQUIRED")), "true"),
 		ReverifyDays:        os.Getenv("REVERIFY_DAYS"),
 		AvatarS3Bucket:      os.Getenv("AVATAR_S3_BUCKET"),
 		AWSRegion:           os.Getenv("AWS_REGION"),

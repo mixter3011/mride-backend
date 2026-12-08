@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"strings"
 	"time"
 
 	"mride-backend/internal/models"
@@ -105,7 +104,7 @@ func (a *AvatarPublisher) Confirm(ctx context.Context, userID int, uploadID uuid
 		if err := tx.Model(&upload).Update("consumed_at", now).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&models.User{}).Where("id = ?", userID).Updates(map[string]any{
+		if err := tx.Model(&models.UserProfile{}).Table("users").Where("id = ?", userID).Updates(map[string]any{
 			"avatar_key": key, "avatar_source": "upload", "avatar_updated_at": now,
 		}).Error; err != nil {
 			return err
@@ -127,7 +126,7 @@ func (a *AvatarPublisher) Delete(ctx context.Context, userID int) error {
 		if err := a.enqueuePreviousAvatar(tx, profile, now); err != nil {
 			return err
 		}
-		return tx.Model(&models.User{}).Where("id = ?", userID).Updates(map[string]any{
+		return tx.Model(&models.UserProfile{}).Table("users").Where("id = ?", userID).Updates(map[string]any{
 			"avatar_key": nil, "avatar_source": "none", "avatar_updated_at": nil,
 		}).Error
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
@@ -141,11 +140,7 @@ func lockAvatarProfile(tx *gorm.DB, userID int) (models.UserProfile, error) {
 }
 
 func (a *AvatarPublisher) enqueuePreviousAvatar(tx *gorm.DB, profile models.UserProfile, now time.Time) error {
-	if profile.AvatarKey == nil || profile.AvatarSource != "upload" {
-		return nil
-	}
-	name, owned := strings.CutPrefix(*profile.AvatarKey, fmt.Sprintf("avatars/%d/", profile.ID))
-	if !owned || !avatarFilename.MatchString(name) {
+	if !validPublishedAvatar(profile.ID, profile.AvatarSource, profile.AvatarKey) {
 		return nil
 	}
 	return enqueueAvatarCleanup(tx, *profile.AvatarKey, now)

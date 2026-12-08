@@ -726,7 +726,7 @@ func (s *SubscriptionSvc) calculateDistance(lat1, lon1, lat2, lon2 float64) floa
 
 func (s *SubscriptionSvc) getSubscribers(subscriptionID uint) ([]models.User, error) {
 	var users []models.User
-	err := s.db.Joins("JOIN subscription_subscribers ON users.id = subscription_subscribers.subscriber_id").
+	err := s.db.Select("users.*").Joins("JOIN subscription_subscribers ON users.id = subscription_subscribers.subscriber_id").
 		Where("subscription_subscribers.subscription_id = ? AND subscription_subscribers.status = ?",
 			subscriptionID, "active").
 		Find(&users).Error

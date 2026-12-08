@@ -114,10 +114,7 @@ func TestChatHandler_SendMessage_Success(t *testing.T) {
 		Message:   message,
 		CreatedAt: time.Now(),
 		IsMine:    true,
-		Sender: struct {
-			ID       uint   `json:"id"`
-			FullName string `json:"full_name"`
-		}{
+		Sender: models.ChatSender{
 			ID:       userID,
 			FullName: "Test User",
 		},

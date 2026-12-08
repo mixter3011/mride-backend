@@ -104,11 +104,11 @@ func (h *AuthHandler) GetProfile(c *gin.Context) {
 		}
 		emailVerified = &verified
 	}
+	profile.User.AvatarURL = h.avatarURLs.ForUser(*profile)
 	utils.SuccJSON(c, "Profile retrieved successfully", struct {
 		*models.User
-		AvatarURL     *string `json:"avatar_url"`
-		EmailVerified *bool   `json:"email_verified,omitempty"`
-	}{User: &profile.User, AvatarURL: h.avatarURLs.ForUser(*profile), EmailVerified: emailVerified})
+		EmailVerified *bool `json:"email_verified,omitempty"`
+	}{User: &profile.User, EmailVerified: emailVerified})
 }
 
 func (h *AuthHandler) UpdateProfile(c *gin.Context) {

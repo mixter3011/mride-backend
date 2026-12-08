@@ -74,6 +74,7 @@ func TestNearbyRidesIncludesCallerRides(t *testing.T) {
 	resp := fetch(query, token, "")
 
 	require.Equal(t, http.StatusOK, resp.Code)
+	require.Contains(t, resp.Body.String(), `"avatar_url":null`)
 	var body struct {
 		Data []struct {
 			Ride struct {

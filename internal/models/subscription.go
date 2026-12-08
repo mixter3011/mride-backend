@@ -203,6 +203,7 @@ type SubscriptionChatRoomInfo struct {
 	SubscriptionID  uint      `json:"subscription_id"`
 	OtherUserID     uint      `json:"other_user_id"`
 	OtherUserName   string    `json:"other_user_name"`
+	AvatarURL       *string   `json:"avatar_url"`
 	LastMessage     string    `json:"last_message"`
 	LastMessageTime time.Time `json:"last_message_time"`
 	LastMessageRead bool      `json:"last_message_read"`
