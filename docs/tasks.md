@@ -37,7 +37,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T14 | Notifications and chat list (T14a–T14d) | [~] | T04 | Tested timestamp and legacy row handling, typed notifications, grouping, deep links, and richer chat lists |
 | T14b | Add typed notification metadata and `deep_link` to the existing notification API | [x] | T14a | List, read, read-all, and unread-count retain caller scope. Tests cover typed payloads and malformed legacy data |
 | T14c | Group consecutive unread chat notifications | [x] | T14b | Tests cover boundaries across conversations, read rows, and other event types, plus consistent read counts |
-| T14d | Enrich chat lists and trace the reported "57w ago" display using an affected payload | [ ] | T14a, T07a | Chat list includes route, departure time, role, ride status, unread count, counterpart name, and `avatar_url`. Verify the relative age against the source timestamp and client parsing |
+| T14d | Enrich chat lists and trace the reported "57w ago" display using an affected payload | [!] | T14a, T07a | Chat list includes route, departure time, role, ride status, unread count, counterpart name, and `avatar_url`. Verify the relative age against the source timestamp and client parsing |
 | T16 | Backend hardening (T16a–T16e) | [~] | T06, T13 | Concurrent joins cannot overbook and authorization tests prevent cross-account access |
 | T16b | Audit route authorization | [ ] | T13 | Add cross-account access tests for routes that read or mutate resources by ID |
 | T16c | Complete app-level rate limits, security headers, and request body limits | [ ] | T01d, T06c, T11d | Cover auth, OTP, and document routes with tests for throttling and oversized bodies |
@@ -103,6 +103,14 @@ Full criteria, curl examples, and rollout notes are in [the completed-task archi
 Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
 
 ## Client contract changes (agent appends as it goes)
+
+- T14d verified the existing chat list fields for route, departure time, caller role, status, unread count, counterpart name, and avatar URL. Notifications use an absolute UTC `created_at`. Flutter should suppress relative age when `timestamp_unknown` is true and use a date or a supported relative unit for older items, per the operator's display preference.
+
+  ```sh
+  for path in /chat/active /chat/expired /subscription-chats /notifications; do
+    curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}$path"
+  done
+  ```
 
 - T14c adds `group_chat=true` to `GET /notifications`. Consecutive unread chats with the same identified conversation form one item using the newest notification. Read rows, other event types, and ambiguous conversation IDs break groups. Limit and offset count displayed items when grouping is enabled. Unread counts still count individual notifications. To mark the whole item read, call the existing read endpoint for each ID in `grouped_ids`.
 
@@ -242,9 +250,15 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T00] Is there a documented local startup command or Compose stack? The repository identifies `./cmd/server` and includes production Compose definitions. **Answered.** See Operator answers.
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
 - [T13b] Once T12 approval records are available, may the existing `POST /ride/create` also return 403 `driver_not_verified` so the legacy path enforces the same gate as `POST /rides`? **Answered.** See Operator answers for the rollout flag.
-- [T14d] Which screen showed "57w ago", and what timestamp value did the affected response contain? A redacted response containing just the timestamp and field name is sufficient for triage. **Screen and dates provided.** The timestamp field and raw value still need confirmation.
+- [T14d] Which JSON field and raw timestamp did the affected Notifications item use for "57w ago"? Please provide the redacted field and value, plus the Flutter parsing and formatting expression if available. The reported Oct 23–28 dates are consistent with 57 full weeks on Dec 2, 2026 if the rows date to 2025. The actual item and parser are unverified.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-08 — T14d — blocked
+
+- Verified the existing chat-list fields and notification timestamp behavior. Added HTTP regression coverage and documented the chat list schema. Focused tests, build, vet, and the full race suite passed.
+- Batch stopped at T14d. October 23–28, 2025 would produce 57 full weeks on December 2, 2026. The service behavior is unchanged.
+- The affected Notifications response and Flutter formatter are needed to confirm the displayed age. See the T14d Open question.
 
 ### 2026-12-08 — T14c — done
 

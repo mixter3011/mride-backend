@@ -1209,6 +1209,16 @@ components:
                       properties:
                         other_user_id: {type: integer, format: int64}
                         other_user_name: {type: string}
+                        from_location: {type: string}
+                        to_location: {type: string}
+                        is_driver: {type: boolean}
+                        ride_status: {type: string, description: Present on one-off ride chat rooms.}
+                        status: {type: string, description: Present on recurring ride chat rooms.}
+                        unread_count: {type: integer, minimum: 0}
+                        last_message_time: {type: string, format: date-time}
+                        departure_time:
+                          type: string
+                          description: ISO-8601 timestamp for one-off rides or HH:MM time for recurring rides.
                         avatar_url:
                           $ref: '#/components/schemas/AvatarURL'
     EmailDomainNotAllowed:

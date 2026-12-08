@@ -42,14 +42,17 @@ func TestAvatarURLsInUserPayloads(t *testing.T) {
 		"avatar_key": key, "avatar_source": "upload", "avatar_updated_at": time.Now().UTC(),
 	}).Error)
 	wantURL := "https://cdn.example.test/photos/" + key
-	ride := models.Ride{UserID: driver.ID, PassengerCount: 2, DepartureTime: time.Now().UTC().Add(time.Hour)}
-	expiredRide := models.Ride{UserID: driver.ID, PassengerCount: 2, Status: "expired"}
+	ride := models.Ride{UserID: driver.ID, PassengerCount: 2, DepartureTime: time.Now().UTC().Add(time.Hour),
+		FromLocation: "Campus", ToLocation: "Station"}
+	expiredRide := models.Ride{UserID: driver.ID, PassengerCount: 2, Status: "expired", DepartureTime: time.Now().UTC().Add(-time.Hour),
+		FromLocation: "Campus", ToLocation: "Station"}
 	for _, entry := range []*models.Ride{&ride, &expiredRide} {
 		require.NoError(t, db.Create(entry).Error)
 		require.NoError(t, db.Create(&models.RidePassenger{RideID: entry.ID, PassengerID: passenger.ID}).Error)
 	}
 	subscription := models.RideSubscription{
 		UserID: driver.ID, PassengerCount: 2, DepartureTime: "12:00", RecurringDays: models.StringArray{"monday"},
+		FromLocation: "Campus", ToLocation: "Station",
 	}
 	require.NoError(t, db.Create(&subscription).Error)
 	require.NoError(t, db.Create(&models.SubscriptionSubscriber{SubscriptionID: subscription.ID, SubscriberID: passenger.ID}).Error)
@@ -109,6 +112,43 @@ func TestAvatarURLsInUserPayloads(t *testing.T) {
 	for _, path := range []string{fmt.Sprintf("/ride/%d/chat", ride.ID), fmt.Sprintf("/subscription/%d/chat", subscription.ID)} {
 		require.Contains(t, request(t, driver, "POST", path+"/send", `{"message":"Hello"}`), userAvatar)
 		require.Contains(t, request(t, passenger, "GET", path+"/history", ""), userAvatar)
+	}
+	for _, route := range []struct {
+		path, statusField, status string
+		unread                    int
+	}{
+		{"/chat/active", "ride_status", "active", 1},
+		{"/chat/expired", "ride_status", "expired", 0},
+		{"/subscription-chats", "status", "active", 1},
+	} {
+		t.Run(route.path, func(t *testing.T) {
+			var result struct {
+				Data struct {
+					Rooms []map[string]json.RawMessage `json:"chat_rooms"`
+				}
+			}
+			body := request(t, passenger, "GET", route.path, "")
+			require.NoError(t, json.Unmarshal([]byte(body), &result))
+			require.Len(t, result.Data.Rooms, 1)
+			room := result.Data.Rooms[0]
+			require.Equal(t, `"Campus"`, string(room["from_location"]))
+			require.Equal(t, `"Station"`, string(room["to_location"]))
+			require.Equal(t, "false", string(room["is_driver"]))
+			require.Equal(t, fmt.Sprintf("%q", route.status), string(room[route.statusField]))
+			require.Equal(t, fmt.Sprint(route.unread), string(room["unread_count"]))
+			require.Equal(t, `"Driver"`, string(room["other_user_name"]))
+			require.Equal(t, fmt.Sprintf("%q", wantURL), string(room["avatar_url"]))
+			var latest time.Time
+			require.NoError(t, json.Unmarshal(room["last_message_time"], &latest))
+			require.False(t, latest.IsZero())
+			if route.path == "/subscription-chats" {
+				require.Equal(t, `"12:00"`, string(room["departure_time"]))
+			} else {
+				var departure time.Time
+				require.NoError(t, json.Unmarshal(room["departure_time"], &departure))
+				require.False(t, departure.IsZero())
+			}
+		})
 	}
 	signedIn := request(t, driver, "POST", "/auth/signin",
 		`{"email":"driver@example.test","password":"fixture-password","phone":"+15550100100"}`)
