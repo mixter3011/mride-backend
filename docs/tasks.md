@@ -233,6 +233,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Handoff notes (newest first; one entry per session)
 
+### 2026-12-08 — T10b — done
+
+- Reverified the configured campus address and coordinates. Focused tests, build, vet, and the full race suite passed.
+- Next requested task is T10c.
+- Kept the original pre-T10b tag.
+
 ### 2026-12-08 — T07d — done
 
 - Added nullable CDN URLs to ride, subscription, auth, and chat user payloads and the optional ride photo gate. The nearby regression reproduced the missing field. The full suite exposed a legacy-schema join regression, which was fixed and reverified.
