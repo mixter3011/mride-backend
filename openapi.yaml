@@ -36,7 +36,53 @@ x-avatar-urls:
     - /subscription/{id}/chat/send
     - /subscription/{id}/chat/history
   authUsers: [/auth/signup, /auth/signin, /auth/profile, /me]
+x-ride-chat-authorization:
+  paths: ['/ride/{id}/chat/send', '/ride/{id}/chat/history', '/ride/{id}/chat/mark-read', '/ride/{id}/chat/can-send', /chat/expired]
+  description: >
+    Ride chat requires the driver or an active passenger. Completed passengers can access
+    archived conversations for completed or expired rides. Live delivery goes to active participants.
 paths:
+  /ride/{id}/progress:
+    get:
+      summary: Read progress for a ride you drive or currently participate in
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer, minimum: 1}}
+      responses:
+        '200': {description: Progress for the started ride.}
+        '400': {description: Invalid ID or the authorized ride has yet to start.}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '404':
+          description: The ride is unavailable to the caller. The error code is ride_not_found.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RequestPolicyError'}
+  /ws/history/{user_id}:
+    get:
+      summary: Read the signed-in account's connection history
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: user_id, in: path, required: true, schema: {type: integer, minimum: 1}}
+        - {name: limit, in: query, schema: {type: integer, default: 10}}
+      responses:
+        '200': {description: Connection history for the signed-in account.}
+        '400': {description: Invalid user ID.}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '404':
+          description: The path user must match the signed-in account. The error code is connection_history_not_found.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RequestPolicyError'}
+  /subscription/{id}:
+    get:
+      summary: Read a recurring ride
+      description: The roster is available to the driver and active subscribers. All signed-in callers can see the listing and subscriber count.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer, minimum: 1}}
+      responses:
+        '200': {description: Listing and available slots. The subscribers array is optional.}
+        '404': {description: Subscription unavailable.}
   /places/settings:
     get:
       summary: Get the caller's home and work saved places

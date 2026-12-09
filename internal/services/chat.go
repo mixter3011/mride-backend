@@ -257,7 +257,7 @@ func (c *ChatSvc) GetExpiredRidesWithChats(userID uint) ([]models.ChatRoomInfo, 
 
 	var passengerRides []models.RidePassenger
 	if err := c.db.Preload("Ride").Preload("Ride.User").
-		Where("passenger_id = ?", userID).
+		Where("passenger_id = ? AND status IN ?", userID, []string{"active", "completed"}).
 		Find(&passengerRides).Error; err != nil {
 		return nil, err
 	}
@@ -363,7 +363,11 @@ func (c *ChatSvc) isUserPartOfRide(userID, rideID uint) bool {
 	}
 
 	var passenger models.RidePassenger
-	err := c.db.Where("ride_id = ? AND passenger_id = ?", rideID, userID).First(&passenger).Error
+	status := []string{"active"}
+	if ride.Status == "completed" || ride.Status == "expired" {
+		status = append(status, "completed")
+	}
+	err := c.db.Where("ride_id = ? AND passenger_id = ? AND status IN ?", rideID, userID, status).First(&passenger).Error
 
 	return err == nil
 }
@@ -405,7 +409,7 @@ func (c *ChatSvc) getRideParticipants(rideID uint) []uint {
 
 	var passengers []models.RidePassenger
 	if err := c.db.Select("passenger_id").
-		Where("ride_id = ?", rideID).
+		Where("ride_id = ? AND status = ?", rideID, "active").
 		Find(&passengers).Error; err == nil {
 		for _, passenger := range passengers {
 			participants = append(participants, passenger.PassengerID)

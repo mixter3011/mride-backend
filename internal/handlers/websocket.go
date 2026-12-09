@@ -61,10 +61,19 @@ func (h *WebSocketHandler) GetOnlineUsersFromDB(c *gin.Context) {
 }
 
 func (h *WebSocketHandler) GetUserConnectionHistory(c *gin.Context) {
+	caller := c.GetInt("user_id")
+	if caller <= 0 {
+		utils.ErrJSON(c, http.StatusUnauthorized, "User not authenticated")
+		return
+	}
 	userIDStr := c.Param("user_id")
 	userID, err := strconv.Atoi(userIDStr)
-	if err != nil {
+	if err != nil || userID <= 0 {
 		utils.ErrJSON(c, http.StatusBadRequest, "Invalid user ID")
+		return
+	}
+	if userID != caller {
+		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "connection_history_not_found", "message": "Connection history not found"}})
 		return
 	}
 

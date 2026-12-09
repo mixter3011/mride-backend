@@ -24,6 +24,7 @@ import (
 var (
 	ErrDriverNotVerified             = errors.New("driver or vehicle lacks current approvals")
 	ErrDriverVerificationUnavailable = errors.New("driver verification is unavailable")
+	ErrRideProgressNotFound          = errors.New("ride not found")
 )
 
 type RideSvc struct {
@@ -825,11 +826,13 @@ func (r *RideSvc) CompleteRide(userID, rideID uint) error {
 	return nil
 }
 
-func (r *RideSvc) GetRideProgress(rideID uint) (*models.RideProgressResp, error) {
+func (r *RideSvc) GetRideProgress(userID, rideID uint) (*models.RideProgressResp, error) {
+	membership := r.db.Model(&models.RidePassenger{}).Select("1").
+		Where("ride_id = rides.id AND passenger_id = ? AND status = ?", userID, "active")
 	var ride models.Ride
-	if err := r.db.First(&ride, rideID).Error; err != nil {
-		if err == gorm.ErrRecordNotFound {
-			return nil, fmt.Errorf("ride not found")
+	if err := r.db.Where("(rides.user_id = ? OR EXISTS (?))", userID, membership).First(&ride, rideID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrRideProgressNotFound
 		}
 		return nil, err
 	}

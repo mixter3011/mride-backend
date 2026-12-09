@@ -117,11 +117,6 @@ func (s *SubscriptionSvc) GetSubscription(subscriptionID uint, userID *uint) (*m
 		Where("subscription_id = ? AND status = ?", subscriptionID, "active").
 		Count(&subscriberCount)
 
-	subscribers, err := s.getSubscribers(subscriptionID)
-	if err != nil {
-		subscribers = []models.User{}
-	}
-
 	isSubscribed := false
 	if userID != nil {
 		var count int64
@@ -130,6 +125,14 @@ func (s *SubscriptionSvc) GetSubscription(subscriptionID uint, userID *uint) (*m
 				subscriptionID, *userID, "active").
 			Count(&count)
 		isSubscribed = count > 0
+	}
+	var subscribers []models.User
+	if userID != nil && (*userID == subscription.UserID || isSubscribed) {
+		var err error
+		subscribers, err = s.getSubscribers(subscriptionID)
+		if err != nil {
+			subscribers = []models.User{}
+		}
 	}
 
 	nextRides := s.getNextRideDates(subscription, 5)

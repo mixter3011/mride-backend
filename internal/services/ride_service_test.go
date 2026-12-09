@@ -165,7 +165,7 @@ func TestGetRideProgress_NoStartTime(t *testing.T) {
 
 	db.Model(&ride).Update("status", "started")
 
-	_, err := rideSvc.GetRideProgress(ride.ID)
+	_, err := rideSvc.GetRideProgress(driver.ID, ride.ID)
 
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "ride start time not available")
@@ -184,7 +184,7 @@ func TestGetRideProgress_OverTime(t *testing.T) {
 		"estimated_duration": 60,
 	})
 
-	progress, err := rideSvc.GetRideProgress(ride.ID)
+	progress, err := rideSvc.GetRideProgress(driver.ID, ride.ID)
 
 	assert.NoError(t, err)
 	assert.Equal(t, 0, progress.RemainingTime)
@@ -837,7 +837,7 @@ func TestGetRideProgress_Success(t *testing.T) {
 		"estimated_duration": 120,
 	})
 
-	progress, err := rideSvc.GetRideProgress(ride.ID)
+	progress, err := rideSvc.GetRideProgress(driver.ID, ride.ID)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, progress)
@@ -854,7 +854,7 @@ func TestGetRideProgress_NotStarted(t *testing.T) {
 	driver := createTestUser(db, 1, "John Doe")
 	ride := createTestRide(db, driver.ID)
 
-	_, err := rideSvc.GetRideProgress(ride.ID)
+	_, err := rideSvc.GetRideProgress(driver.ID, ride.ID)
 
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "ride is not currently active")

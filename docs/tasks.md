@@ -39,7 +39,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T14c | Group consecutive unread chat notifications | [x] | T14b | Tests cover boundaries across conversations, read rows, and other event types, plus consistent read counts |
 | T14d | Enrich chat lists and trace the reported "57w ago" display using an affected payload | [!] | T14a, T07a | Chat list includes route, departure time, role, ride status, unread count, counterpart name, and `avatar_url`. Verify the relative age against the source timestamp and client parsing |
 | T16 | Backend hardening (T16a–T16e) | [~] | T06, T13 | Concurrent joins cannot overbook and authorization tests prevent cross-account access |
-| T16b | Audit route authorization | [ ] | T13 | Add cross-account access tests for routes that read or mutate resources by ID |
+| T16b | Audit route authorization | [x] | T13 | Add cross-account access tests for routes that read or mutate resources by ID |
 | T16c | Complete app-level rate limits, security headers, and request body limits | [ ] | T01d, T06c, T11d | Cover auth, OTP, and document routes with tests for throttling and oversized bodies |
 | T16e | Add `Idempotency-Key` on ride create, join, and leave | [ ] | T13b, T16a | Tests cover retries, concurrent identical requests, and conflicting reuse of a key |
 | T17 | Final API and deployment documentation (T17a–T17d) | [~] | all | OpenAPI validates, settings and changed endpoints are documented, and the client handoff lists deferred items and hooks |
@@ -103,6 +103,19 @@ Full criteria, curl examples, and rollout notes are in [the completed-task archi
 Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
 
 ## Client contract changes (agent appends as it goes)
+
+- T16b limits ride progress to the driver and active passengers and WebSocket history to the signed-in account. Unavailable IDs return HTTP 404. Recurring ride details still expose the listing and subscriber count. The `subscribers` array is only returned to the driver or active subscribers when present. Live ride chat requires an active passenger membership or ride ownership, and completed passengers can still read archived rides.
+
+  ```sh
+  for path in "/ride/${RIDE_ID}/progress" "/ws/history/${OWN_USER_ID}" \
+    "/subscription/${SUBSCRIPTION_ID}" "/ride/${RIDE_ID}/chat/history" \
+    "/ride/${RIDE_ID}/chat/can-send" /chat/expired; do
+    curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}${path}"
+  done
+  curl -i -X POST -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/ride/${RIDE_ID}/chat/mark-read"
+  curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+    --data '{"message":"I am at the pickup point"}' "${API_BASE_URL}/ride/${RIDE_ID}/chat/send"
+  ```
 
 - T13c extends `GET /rides/{id}/driver-verification` for active passengers. `verified` is true only for a matching linked vehicle with current licence, registration, and insurance approvals. The response can include the linked vehicle's registered model and optional `licence_expires_on`, `registration_expires_on`, and `insurance_expires_on` dates in `YYYY-MM-DD` using India's civil day. Unlinked rides keep their declared model and masked plate when available and return `verified: false`.
 
@@ -367,6 +380,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T14d] Which JSON field and raw timestamp did the affected Notifications item use for "57w ago"? Please provide the redacted field and value, plus the Flutter parsing and formatting expression if available. The reported Oct 23–28 dates are consistent with 57 full weeks on Dec 2, 2026 if the rows date to 2025. The actual item and parser are unverified.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-09 — T16b — done
+
+- Audited resource-ID routes and added authorization checks for ride progress, ride chat, connection history, and recurring ride rosters. Cross-account fixtures, build, vet, and the full Go race suite passed.
+- Next requested task is T16c.
+- The authorization integration test uses synthetic accounts on SQLite.
 
 ### 2026-12-09 — T13c — done
 

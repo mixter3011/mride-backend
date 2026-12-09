@@ -214,8 +214,8 @@ func (m *MockRideService) CompleteRide(userID, rideID uint) error {
 	return args.Error(0)
 }
 
-func (m *MockRideService) GetRideProgress(rideID uint) (*models.RideProgressResp, error) {
-	args := m.Called(rideID)
+func (m *MockRideService) GetRideProgress(userID, rideID uint) (*models.RideProgressResp, error) {
+	args := m.Called(userID, rideID)
 	if args.Get(0) == nil {
 		return nil, args.Error(1)
 	}
@@ -607,11 +607,12 @@ func TestRideHandler_GetRideProgress(t *testing.T) {
 	mockSvc := new(MockRideService)
 	handler := NewRideHandler(mockSvc)
 	router := setupRouter(handler)
+	router.Use(setAuthContext)
 	router.GET("/rides/:id/progress", handler.GetRideProgress)
 
 	t.Run("Success", func(t *testing.T) {
 		mockResp := &models.RideProgressResp{}
-		mockSvc.On("GetRideProgress", uint(1)).Return(mockResp, nil)
+		mockSvc.On("GetRideProgress", uint(123), uint(1)).Return(mockResp, nil)
 
 		req, _ := http.NewRequest("GET", "/rides/1/progress", nil)
 		w := httptest.NewRecorder()

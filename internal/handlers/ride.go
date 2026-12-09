@@ -29,7 +29,7 @@ type RideService interface {
 	GetAllRides() ([]models.RideResp, error)
 	StartRide(userID, rideID uint, req models.StartRideReq) error
 	CompleteRide(userID, rideID uint) error
-	GetRideProgress(rideID uint) (*models.RideProgressResp, error)
+	GetRideProgress(userID, rideID uint) (*models.RideProgressResp, error)
 	GetActiveRidesForUser(userID uint) ([]models.RideProgressResp, error)
 }
 type RideHandler struct {
@@ -353,14 +353,23 @@ func (h *RideHandler) CompleteRide(c *gin.Context) {
 }
 
 func (h *RideHandler) GetRideProgress(c *gin.Context) {
+	userID := c.GetInt("user_id")
+	if userID <= 0 {
+		utils.ErrJSON(c, http.StatusUnauthorized, "User not authenticated")
+		return
+	}
 	rideIDStr := c.Param("id")
 	rideID, err := strconv.Atoi(rideIDStr)
-	if err != nil {
+	if err != nil || rideID <= 0 {
 		utils.ErrJSON(c, http.StatusBadRequest, "Invalid ride ID")
 		return
 	}
 
-	progress, err := h.rideSvc.GetRideProgress(uint(rideID))
+	progress, err := h.rideSvc.GetRideProgress(uint(userID), uint(rideID))
+	if errors.Is(err, services.ErrRideProgressNotFound) {
+		rideVerificationError(c, http.StatusNotFound, "ride_not_found", "Ride not found")
+		return
+	}
 	if err != nil {
 		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
 		return
