@@ -26,11 +26,11 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T11b | Add authenticated upload URLs for the private driver-document bucket | [x] | T11a, T07 | Short-lived upload authorization is scoped to the caller and enforces the 10 MB limit and JPEG, PNG, or PDF content types. Mock-storage tests cover accepted and rejected requests |
 | T11c | Add document number encryption and submission audit storage | [x] | T11a | Document numbers are encrypted before persistence. Tests cover encryption and rejection of tampered ciphertext. Audit records exclude raw numbers and signed URLs |
 | T11d | Add authenticated document submission with ownership and upload verification | [x] | T11b, T11c | Submit verifies the caller's uploaded objects, records the submission and audit event atomically, and advances the status to `submitted`. Tests cover cross-account access and confirm that passenger responses and logs omit raw numbers |
-| T12 | Driver verification v1 (T12a–T12e): open-source OCR, rule checks, admin review, and expiry reminders | [~] | T11 | Sample fixture tests cover extraction and rule checks. Provider errors leave submissions pending. A verified label requires admin approval or a real verification provider |
+| T12 | Driver verification v1 (T12a–T12e): open-source OCR, rule checks, admin review, and expiry reminders | [x] | T11 | Sample fixture tests cover extraction and rule checks. Provider errors leave submissions pending. A verified label requires admin approval or a real verification provider |
 | T12b | Implement the open-source OCR sidecar and Go adapter | [x] | T12a | Local sample fixtures extract name, number, expiry, and plate. Test unreadable input, bounded execution, and provider failure |
 | T12c | Connect OCR and the remaining verification rules to driver submissions | [x] | T11d, T12b | Check document formats, fuzzy name matching, cross-account duplicate hashes, blur, and screenshots. Persist findings for `needs_review` while keeping OCR-only submissions publicly `submitted`. Provider failures remain eligible for retry |
 | T12d | Add feature-flagged admin endpoints to list, approve, and reject documents and remove avatars | [x] | T12c, T07c | Tests cover the flag, admin authorization, approval and rejection, and avatar removal |
-| T12e | Add the nightly driver document expiry job | [ ] | T12d | Tests use a fake clock to cover expiry and repeat-safe reminders at 14, 7, and 1 days |
+| T12e | Add the nightly driver document expiry job | [x] | T12d | Tests use a fake clock to cover expiry and repeat-safe reminders at 14, 7, and 1 days |
 | T13 | Ride creation gate and passenger verification summary (T13a–T13c) | [~] | T12 | Creation requires approval and a matching approved RC plate. Passenger access and response tests cover cross-ride requests and exclude raw images, document numbers, dates of birth, and addresses |
 | T13b | Enforce the driver approval and approved RC plate match on ride creation | [ ] | T12d | `POST /rides` returns 403 `driver_not_verified` unless the caller is approved and the plate matches an approved RC. Store the approved vehicle linkage on new rides and resolve rollout for `POST /ride/create` |
 | T13c | Return approval-backed verification and validity dates to authorized passengers | [ ] | T13a, T13b | Only linked and currently approved vehicles receive the verified label. Responses contain only the label, vehicle model, masked plate, and available validity dates |
@@ -103,6 +103,13 @@ Full criteria, curl examples, and rollout notes are in [the completed-task archi
 Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
 
 ## Client contract changes (agent appends as it goes)
+
+- T12e adds the `driver_document_expiry` notification type. Its `data` contains `document_kind`, `expires_on` (an India civil date), and `days_remaining` (14, 7, or 1). `GET /driver/status` returns `expired` after the expiry date if the driver no longer has a complete set of valid approvals.
+
+  ```sh
+  curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/notifications"
+  curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/driver/status"
+  ```
 
 - T12d adds a feature-flagged admin list, manual document decisions, and avatar removal. The list returns up to 50 latest documents by descending ID and accepts an optional `before` ID. Reviews show findings and an OCR expiry hint. An administrator can provide the confirmed expiry on approval. The driver's status becomes `verified` when the current licence and the current registration and insurance for the same vehicle are manually approved and within validity.
 
@@ -236,6 +243,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Operator actions
 
+- For T12e, the API checks approved document expiry at startup and nightly at midnight in India. The expiry date remains valid through the end of that day. Migration `000016` keeps one reminder per document, expiry date, and lead time. A startup sweep sends reminders due that day. Follow the [production backup and rollout instructions](archive/tasks-done.md#t01d-request-policy-examples), then rebuild the API with the existing Compose files. With OCR enabled, run the following command.
+
+  ```sh
+  docker compose -f docker-compose.prod.yml -f docker-compose.ocr.yml up -d --build app driver-ocr
+  ```
+
 - For T12d, set `DRIVER_ADMIN_ENABLED=true` and set `DRIVER_ADMIN_USER_IDS` to the comma-separated IDs of authorized operators. The feature starts disabled. Confirm a fresh database backup so startup can apply migration `000015`. Recreate the API with the OCR sidecar configuration when OCR is enabled.
 
   ```sh
@@ -328,6 +341,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T14d] Which JSON field and raw timestamp did the affected Notifications item use for "57w ago"? Please provide the redacted field and value, plus the Flutter parsing and formatting expression if available. The reported Oct 23–28 dates are consistent with 57 full weeks on Dec 2, 2026 if the rows date to 2025. The actual item and parser are unverified.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-09 — T12e — done
+
+- Added the nightly India-time expiry sweep and transactional reminders at 14, 7, and 1 days. Build, vet, the full Go race suite, and the fake-clock fixture on SQLite and disposable PostgreSQL 15 passed.
+- Requested T12 batch complete. See Operator actions for migration 000016.
+- The expiry fixture used mock WebSocket delivery. Production rollout and live delivery verification are pending.
 
 ### 2026-12-09 — T12d — done
 

@@ -138,27 +138,28 @@ func (n *NotificationSvc) createAndSendNotification(userID uint, notificationTyp
 		return err
 	}
 
+	n.deliverNotification(&notification, data)
+	return nil
+}
+
+// deliverNotification delivers an already committed in-app notification.
+func (n *NotificationSvc) deliverNotification(notification *models.Notification, data any) {
+	userID := notification.UserID
 	if n.webSocketSvc != nil && n.webSocketSvc.IsUserOnline(int(userID)) {
-		wsMessage := WSMessage{
+		message := WSMessage{
 			Type:    "notification",
-			Title:   title,
-			Message: message,
+			Title:   notification.Title,
+			Message: notification.Message,
 			Data:    data,
 		}
-
-		if err := n.webSocketSvc.SendToUser(int(userID), wsMessage); err != nil {
+		if err := n.webSocketSvc.SendToUser(int(userID), message); err != nil {
 			log.Printf("Failed to send WebSocket notification: %v\n", err)
 		} else {
 			log.Printf("WebSocket notification sent to user %d\n", userID)
 		}
-	} else {
-
-		if n.pushNotificationSvc != nil {
-			go n.pushNotificationSvc.SendPushNotification(userID, &notification)
-		}
+	} else if n.pushNotificationSvc != nil {
+		go n.pushNotificationSvc.SendPushNotification(userID, notification)
 	}
-
-	return nil
 }
 
 func (n *NotificationSvc) GetUserNotifications(userID uint, limit, offset int) (*models.NotificationsResp, error) {

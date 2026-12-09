@@ -346,6 +346,11 @@ func main() {
 		}()
 	}
 	defer stopLifecycle()
+	driverExpiryDone := make(chan struct{})
+	go func() {
+		defer close(driverExpiryDone)
+		services.NewDriverExpiry(database, notificationSvc).Run(lifecycleCtx)
+	}()
 	reviewsDone := make(chan struct{})
 	go func() {
 		defer close(reviewsDone)
@@ -398,6 +403,7 @@ func main() {
 	webSocketSvc.Shutdown()
 	<-lifecycleDone
 	<-reviewsDone
+	<-driverExpiryDone
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

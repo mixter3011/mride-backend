@@ -158,8 +158,10 @@ func approvedDriverExpiry(tx *gorm.DB, documentID uint, input string, today time
 	return &date, nil
 }
 
+const driverIndiaOffset = 330 * time.Minute
+
 func driverReviewDay(now time.Time) time.Time {
-	y, m, d := now.In(time.FixedZone("IST", 5*3600+30*60)).Date()
+	y, m, d := now.In(time.FixedZone("IST", int(driverIndiaOffset/time.Second))).Date()
 	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 }
 

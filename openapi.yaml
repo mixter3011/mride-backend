@@ -380,7 +380,9 @@ paths:
                             title: {type: string}
                             message: {type: string}
                             data:
-                              description: Legacy JSON payload, which may be null.
+                              description: >
+                                Legacy JSON payload, which may be null. For driver_document_expiry the object contains
+                                document_kind, expires_on (YYYY-MM-DD), and days_remaining (14, 7, or 1).
                             metadata:
                               type: object
                               description: Present for recognized notification payloads.
@@ -1148,7 +1150,10 @@ paths:
   /driver/status:
     get:
       summary: Get the caller's driver verification status
-      description: Returns only the caller's status. Accounts without a driver profile receive `not_started`.
+      description: >
+        Returns only the caller's status. Accounts without a driver profile receive `not_started`.
+        The nightly expiry sweep changes verified profiles to `expired` when an expired approval
+        leaves the driver without a complete valid set.
       security:
         - bearerAuth: []
       responses:
