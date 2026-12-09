@@ -1055,6 +1055,96 @@ paths:
           description: The uploaded object is missing or does not match its authorized MIME type and size.
         '503':
           description: Document submission is temporarily unavailable.
+  /admin/driver-documents:
+    get:
+      summary: List the latest driver documents and internal review findings
+      description: Available to configured administrators when driver administration is enabled.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: before
+          in: query
+          schema: {type: integer, format: int64, minimum: 1}
+      responses:
+        '200':
+          description: Up to 50 documents in descending ID order.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: {type: string}
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: integer, format: int64}
+                        driver_user_id: {type: integer, format: int64}
+                        vehicle_id: {type: integer, format: int64}
+                        kind: {type: string, enum: [driving_licence, registration, insurance]}
+                        submitted_at: {type: string, format: date-time}
+                        reviewed_at: {type: string, format: date-time}
+                        findings: {type: array, items: {type: string}}
+                        ocr_expires_on: {type: string, format: date}
+                        expires_on: {type: string, format: date}
+                        decision: {type: string, enum: [approved, rejected]}
+        '400': {description: Invalid pagination cursor.}
+        '401': {$ref: '#/components/responses/AuthFailure'}
+        '403': {description: Driver administrator access is required.}
+        '404': {description: Driver administration is disabled.}
+        '503': {description: Driver administration is temporarily unavailable.}
+  /admin/driver-documents/{id}/approve:
+    post:
+      summary: Approve the latest document after manual review
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/DriverAdminTarget'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expires_on: {type: string, format: date, description: Confirmed expiry. Defaults to the OCR expiry when present.}
+      responses:
+        '204': {description: Approval recorded.}
+        '400': {description: Invalid ID or expiry date.}
+        '401': {$ref: '#/components/responses/AuthFailure'}
+        '403': {description: Driver administrator access is required.}
+        '404': {description: Administration is disabled or the document was not found.}
+        '409': {description: The document has been superseded.}
+        '503': {description: Driver administration is temporarily unavailable.}
+  /admin/driver-documents/{id}/reject:
+    post:
+      summary: Reject the latest document after manual review
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/DriverAdminTarget'
+      responses:
+        '204': {description: Rejection recorded.}
+        '400': {description: Invalid ID.}
+        '401': {$ref: '#/components/responses/AuthFailure'}
+        '403': {description: Driver administrator access is required.}
+        '404': {description: Administration is disabled or the document was not found.}
+        '409': {description: The document has been superseded.}
+        '503': {description: Driver administration is temporarily unavailable.}
+  /admin/users/{id}/avatar:
+    delete:
+      summary: Remove a user's avatar and queue private storage cleanup
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/DriverAdminTarget'
+      responses:
+        '204': {description: Avatar removed.}
+        '400': {description: Invalid ID.}
+        '401': {$ref: '#/components/responses/AuthFailure'}
+        '403': {description: Driver administrator access is required.}
+        '404': {description: Administration is disabled or the user was not found.}
+        '503': {description: Avatar storage or driver administration is temporarily unavailable.}
   /driver/status:
     get:
       summary: Get the caller's driver verification status
@@ -1185,6 +1275,11 @@ components:
           schema:
             $ref: '#/components/schemas/SavedPlaceInput'
   parameters:
+    DriverAdminTarget:
+      name: id
+      in: path
+      required: true
+      schema: {type: integer, format: int64, minimum: 1}
     RefreshRotation:
       name: X-Refresh-Rotation
       in: header

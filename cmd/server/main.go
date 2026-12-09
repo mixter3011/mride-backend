@@ -217,6 +217,11 @@ func main() {
 	recentEmail := middleware.RequireRecentEmailVerification(authSvc, reverifyPeriod)
 	requireAvatar := handlers.RequireAvatar(authSvc, cfg.AvatarRequired)
 	protected := r.Group("/", middleware.AuthMiddleware(jwtSvc), recentEmail)
+	if err := handlers.RegisterDriverAdmin(protected, services.NewDriverAdmin(database, avatarPublisher),
+		strings.EqualFold(strings.TrimSpace(os.Getenv("DRIVER_ADMIN_ENABLED")), "true"), os.Getenv("DRIVER_ADMIN_USER_IDS")); err != nil {
+		log.Fatal(err)
+	}
+
 	handlers.RegisterAvatarPublication(protected, avatarPublisher)
 	handlers.RegisterSavedPlaces(protected, services.NewSavedPlacesSvc(database))
 	protected.GET("/places/campus", handlers.NewCampusHandler(campus))

@@ -118,18 +118,21 @@ func (a *AvatarPublisher) Confirm(ctx context.Context, userID int, uploadID uuid
 
 func (a *AvatarPublisher) Delete(ctx context.Context, userID int) error {
 	return a.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		profile, err := lockAvatarProfile(tx, userID)
-		if err != nil {
-			return err
-		}
-		now := a.db.NowFunc().UTC()
-		if err := a.enqueuePreviousAvatar(tx, profile, now); err != nil {
-			return err
-		}
-		return tx.Model(&models.UserProfile{}).Table("users").Where("id = ?", userID).Updates(map[string]any{
-			"avatar_key": nil, "avatar_source": "none", "avatar_updated_at": nil,
-		}).Error
+		return a.deleteAvatar(tx, userID)
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+}
+
+func (a *AvatarPublisher) deleteAvatar(tx *gorm.DB, userID int) error {
+	profile, err := lockAvatarProfile(tx, userID)
+	if err != nil {
+		return err
+	}
+	if err := a.enqueuePreviousAvatar(tx, profile, tx.NowFunc().UTC()); err != nil {
+		return err
+	}
+	return tx.Model(&models.UserProfile{}).Table("users").Where("id = ?", userID).Updates(map[string]any{
+		"avatar_key": nil, "avatar_source": "none", "avatar_updated_at": nil,
+	}).Error
 }
 
 func lockAvatarProfile(tx *gorm.DB, userID int) (models.UserProfile, error) {
