@@ -34,10 +34,10 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T13 | Ride creation gate and passenger verification summary (T13a–T13c) | [x] | T12 | Creation requires approval and a matching approved RC plate. Passenger access and response tests cover cross-ride requests and exclude raw images, document numbers, dates of birth, and addresses |
 | T13b | Enforce the driver approval and approved RC plate match on ride creation | [x] | T12d | `POST /rides` returns 403 `driver_not_verified` unless the caller is approved and the plate matches an approved RC. Store the approved vehicle linkage on new rides and resolve rollout for `POST /ride/create` |
 | T13c | Return approval-backed verification and validity dates to authorized passengers | [x] | T13a, T13b | Only linked and currently approved vehicles receive the verified label. Responses contain only the label, vehicle model, masked plate, and available validity dates |
-| T14 | Notifications and chat list (T14a–T14d) | [~] | T04 | Tested timestamp and legacy row handling, typed notifications, grouping, deep links, and richer chat lists |
+| T14 | Notifications and chat list (T14a–T14d) | [x] | T04 | Tested timestamp and legacy row handling, typed notifications, grouping, deep links, and richer chat lists |
 | T14b | Add typed notification metadata and `deep_link` to the existing notification API | [x] | T14a | List, read, read-all, and unread-count retain caller scope. Tests cover typed payloads and malformed legacy data |
 | T14c | Group consecutive unread chat notifications | [x] | T14b | Tests cover boundaries across conversations, read rows, and other event types, plus consistent read counts |
-| T14d | Enrich chat lists and trace the reported "57w ago" display using an affected payload | [!] | T14a, T07a | Chat list includes route, departure time, role, ride status, unread count, counterpart name, and `avatar_url`. Verify the relative age against the source timestamp and client parsing |
+| T14d | Verify enriched chat lists and record the Notifications display decision | [x] | T14a, T07a | Chat list includes route, departure time, role, ride status, unread count, counterpart name, and `avatar_url`. Treat week-based relative age as a client display issue per the operator's decision. |
 | T16 | Backend hardening (T16a–T16e) | [x] | T06, T13 | Concurrent joins cannot overbook and authorization tests prevent cross-account access |
 | T16b | Audit route authorization | [x] | T13 | Add cross-account access tests for routes that read or mutate resources by ID |
 | T16c | Complete app-level rate limits, security headers, and request body limits | [x] | T01d, T06c, T11d | Cover auth, OTP, and document routes with tests for throttling and oversized bodies |
@@ -204,6 +204,7 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
   ```
 
 - T14d verified the existing chat list fields for route, departure time, caller role, status, unread count, counterpart name, and avatar URL. Notifications use an absolute UTC `created_at`. Flutter should suppress relative age when `timestamp_unknown` is true and use a date or a supported relative unit for older items, per the operator's display preference.
+  The reported display is consistent with some of the October 2025 dates if the screenshots were taken on December 2, 2026. The affected response and formatter were unavailable for tracing.
 
   ```sh
   for path in /chat/active /chat/expired /subscription-chats /notifications; do
@@ -415,9 +416,14 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T00] Is there a documented local startup command or Compose stack? The repository identifies `./cmd/server` and includes production Compose definitions. **Answered.** See Operator answers.
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
 - [T13b] Once T12 approval records are available, may the existing `POST /ride/create` also return 403 `driver_not_verified` so the legacy path enforces the same gate as `POST /rides`? **Answered.** See Operator answers for the rollout flag.
-- [T14d] Which JSON field and raw timestamp did the affected Notifications item use for "57w ago"? Please provide the redacted field and value, plus the Flutter parsing and formatting expression if available. The reported Oct 23–28 dates are consistent with 57 full weeks on Dec 2, 2026 if the rows date to 2025. The actual item and parser are unverified.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-09 — T14d — done
+
+- Verified the chat-list and notification contract with build, vet, and the full Go race suite. Closed the display investigation under the operator's frontend decision.
+- Next requested task is T17c.
+- The original affected payload and Flutter formatter were unavailable. Retained the existing pre-T14d tag.
 
 ### 2026-12-09 — T16e — done
 
