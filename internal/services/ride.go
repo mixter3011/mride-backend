@@ -32,6 +32,7 @@ type RideSvc struct {
 	notificationSvc            NotificationSvcInterface
 	webSocketSvc               WebSocketInterface
 	driverVerificationRequired bool
+	rideAfterCommit            *[]func(*gorm.DB)
 }
 
 func NewRideSvc(db *gorm.DB, notificationSvc NotificationSvcInterface, webSocketSvc WebSocketInterface) *RideSvc {
@@ -44,6 +45,14 @@ func NewRideSvc(db *gorm.DB, notificationSvc NotificationSvcInterface, webSocket
 
 func (r *RideSvc) SetDriverVerificationRequired(required bool) {
 	r.driverVerificationRequired = required
+}
+
+func (r *RideSvc) afterRideCommit(effect func(*gorm.DB)) {
+	if r.rideAfterCommit != nil {
+		*r.rideAfterCommit = append(*r.rideAfterCommit, effect)
+		return
+	}
+	effect(r.db)
 }
 
 func (r *RideSvc) CreateRide(userID uint, req models.CreateRideReq) (*models.RideResp, error) {
@@ -493,13 +502,18 @@ func (r *RideSvc) JoinRide(userID, rideID uint) error {
 		return err
 	}
 
+	r.afterRideCommit(func(db *gorm.DB) { r.rideJoined(db, ride.UserID, rideID, userID) })
+	return nil
+}
+
+func (r *RideSvc) rideJoined(db *gorm.DB, driverID, rideID, userID uint) {
 	if r.notificationSvc != nil {
 		var user models.User
 		passengerName := "Unknown User"
-		if err := r.db.First(&user, userID).Error; err == nil {
+		if err := db.First(&user, userID).Error; err == nil {
 			passengerName = user.FullName
 		}
-		if err := r.notificationSvc.CreateRideJoinNotification(ride.UserID, rideID, userID, passengerName); err != nil {
+		if err := r.notificationSvc.CreateRideJoinNotification(driverID, rideID, userID, passengerName); err != nil {
 			log.Printf("Failed to create ride join notification: %v", err)
 		}
 	}
@@ -515,7 +529,7 @@ func (r *RideSvc) JoinRide(userID, rideID uint) error {
 			},
 		}
 
-		if err := r.webSocketSvc.SendToUser(int(ride.UserID), wsMsg); err != nil {
+		if err := r.webSocketSvc.SendToUser(int(driverID), wsMsg); err != nil {
 			log.Printf("Failed to notify driver about new chat: %v", err)
 		}
 
@@ -523,8 +537,6 @@ func (r *RideSvc) JoinRide(userID, rideID uint) error {
 			log.Printf("Failed to notify passenger about new chat: %v", err)
 		}
 	}
-
-	return nil
 }
 
 func (r *RideSvc) LeaveRide(userID, rideID uint) error {
@@ -549,7 +561,7 @@ func (r *RideSvc) LeaveRide(userID, rideID uint) error {
 		return err
 	}
 
-	return r.db.Transaction(func(tx *gorm.DB) error {
+	if err := r.db.Transaction(func(tx *gorm.DB) error {
 		result := tx.Where("status = ?", "active").Delete(&passenger)
 		if result.Error != nil {
 			return result.Error
@@ -558,40 +570,45 @@ func (r *RideSvc) LeaveRide(userID, rideID uint) error {
 			return fmt.Errorf("you have not joined this ride")
 		}
 
+		return nil
+	}); err != nil {
+		return err
+	}
+	r.afterRideCommit(func(db *gorm.DB) { r.rideLeft(db, ride.UserID, rideID, userID) })
+	return nil
+}
+
+func (r *RideSvc) rideLeft(db *gorm.DB, driverID, rideID, userID uint) {
+	if r.notificationSvc != nil {
 		var user models.User
 		userName := "Unknown User"
-		if err := tx.First(&user, userID).Error; err == nil {
+		if err := db.First(&user, userID).Error; err == nil {
 			userName = user.FullName
 		}
+		if err := r.notificationSvc.CreateRideLeaveNotification(driverID, rideID, userID, userName); err != nil {
+			log.Printf("Failed to create ride leave notification: %v", err)
+		}
+	}
 
-		if r.notificationSvc != nil {
-			if err := r.notificationSvc.CreateRideLeaveNotification(ride.UserID, rideID, userID, userName); err != nil {
-				log.Printf("Failed to create ride leave notification: %v", err)
-			}
+	if r.webSocketSvc != nil {
+		wsMsg := WSMessage{
+			Type:    "chat_room_update",
+			Title:   "Chat Removed",
+			Message: "Chat no longer available",
+			Data: map[string]interface{}{
+				"ride_id": rideID,
+				"action":  "passenger_left",
+			},
 		}
 
-		if r.webSocketSvc != nil {
-			wsMsg := WSMessage{
-				Type:    "chat_room_update",
-				Title:   "Chat Removed",
-				Message: "Chat no longer available",
-				Data: map[string]interface{}{
-					"ride_id": rideID,
-					"action":  "passenger_left",
-				},
-			}
-
-			if err := r.webSocketSvc.SendToUser(int(ride.UserID), wsMsg); err != nil {
-				log.Printf("Failed to notify driver: %v", err)
-			}
-
-			if err := r.webSocketSvc.SendToUser(int(userID), wsMsg); err != nil {
-				log.Printf("Failed to notify passenger: %v", err)
-			}
+		if err := r.webSocketSvc.SendToUser(int(driverID), wsMsg); err != nil {
+			log.Printf("Failed to notify driver: %v", err)
 		}
 
-		return nil
-	})
+		if err := r.webSocketSvc.SendToUser(int(userID), wsMsg); err != nil {
+			log.Printf("Failed to notify passenger: %v", err)
+		}
+	}
 }
 
 func (r *RideSvc) GetAllUserRides(userID uint) ([]models.RideResp, error) {
@@ -712,8 +729,21 @@ func (r *RideSvc) getCoordinates(address string) (float64, float64, error) {
 	params.Add("key", apiKey)
 	params.Add("region", "in")
 
-	resp, err := http.Get(baseURL + "?" + params.Encode())
+	ctx := context.Background()
+	if r.rideAfterCommit != nil {
+		bounded, cancel := context.WithTimeout(r.db.Statement.Context, 5*time.Second)
+		defer cancel()
+		ctx = bounded
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"?"+params.Encode(), nil)
 	if err != nil {
+		return 0, 0, err
+	}
+	resp, err := http.DefaultClient.Do(request)
+	if err != nil {
+		if requestError, ok := err.(*url.Error); ok {
+			return 0, 0, requestError.Err
+		}
 		return 0, 0, err
 	}
 	defer resp.Body.Close()

@@ -265,8 +265,11 @@ paths:
         Both creation paths use the same policy. A published profile photo is required when AVATAR_REQUIRED=true.
         When REQUIRE_DRIVER_VERIFICATION=true, the caller needs a current approved driving licence and
         current approved registration and insurance for the vehicle whose registered plate matches car_number.
+        Both paths share the same idempotency scope.
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/RideIdempotencyKey'
       requestBody:
         required: true
         content:
@@ -286,7 +289,7 @@ paths:
         '200':
           description: Ride created. data.driver includes avatar_url.
         '400':
-          description: Invalid ride details or the ride could not be created.
+          description: Invalid ride details, failed ride creation, or an invalid_idempotency_key error.
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '403':
@@ -297,8 +300,10 @@ paths:
                 $ref: '#/components/schemas/RequestPolicyError'
               example:
                 error: {code: driver_not_verified, message: Use a vehicle with current driver document approvals to create a ride}
+        '409':
+          $ref: '#/components/responses/RideIdempotencyConflict'
         '503':
-          description: A required verification check is temporarily unavailable. Driver approval lookup failures return driver_verification_unavailable.
+          description: A verification check is temporarily unavailable or a keyed request could not access idempotency storage. The error code is driver_verification_unavailable or idempotency_unavailable for those respective failures.
           content:
             application/json:
               schema:
@@ -320,6 +325,7 @@ paths:
           in: path
           required: true
           schema: {type: integer, format: int64, minimum: 1}
+        - $ref: '#/components/parameters/RideIdempotencyKey'
       responses:
         '200':
           description: The caller joined the ride.
@@ -331,20 +337,37 @@ paths:
                 properties:
                   message: {type: string, example: Successfully joined the ride}
         '400':
-          description: The request could not join the ride.
+          description: The request could not join the ride or supplied an invalid idempotency key.
           content:
             application/json:
               schema:
-                type: object
-                required: [error]
-                properties:
-                  error: {type: string, example: no available seats}
+                oneOf:
+                  - type: object
+                    required: [error]
+                    properties:
+                      error: {type: string, example: no available seats}
+                  - $ref: '#/components/schemas/RequestPolicyError'
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '403':
           $ref: '#/components/responses/RideVerificationRequired'
+        '409':
+          $ref: '#/components/responses/RideIdempotencyConflict'
         '503':
-          $ref: '#/components/responses/RideVerificationUnavailable'
+          description: A verification check or idempotency storage is temporarily unavailable. The latter returns idempotency_unavailable.
+  /ride/{id}/leave:
+    delete:
+      summary: Remove your active ride membership
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+        - $ref: '#/components/parameters/RideIdempotencyKey'
+      responses:
+        '200': {description: The caller left the ride.}
+        '400': {description: The caller cannot leave this ride or supplied an invalid idempotency key.}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '409': {$ref: '#/components/responses/RideIdempotencyConflict'}
+        '503': {description: Idempotency storage is temporarily unavailable. The error code is idempotency_unavailable.}
   /chat/active:
     get:
       summary: List the caller's active ride chat rooms
@@ -1406,6 +1429,14 @@ components:
           schema:
             $ref: '#/components/schemas/SavedPlaceInput'
   parameters:
+    RideIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: >
+        Optional account-scoped key. For 24 hours a matching successful request replays its
+        stored response. Use a new key for each intended mutation. Reusing a key for a different
+        operation, target ride, or creation input returns HTTP 409.
+      schema: {type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._:-]+$'}
     DriverAdminTarget:
       name: id
       in: path
@@ -1614,6 +1645,13 @@ components:
             $ref: '#/components/schemas/RequestPolicyError'
           example:
             error: {code: rate_limited, message: Too many driver document requests}
+    RideIdempotencyConflict:
+      description: An unexpired key has already been used for a different ride operation or input.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/RequestPolicyError'}
+          example:
+            error: {code: idempotency_key_conflict, message: Idempotency key already used for a different ride request}
   securitySchemes:
     bearerAuth:
       type: http

@@ -161,6 +161,7 @@ func main() {
 	otpHandler := handlers.NewOTPHandler(otpSvc, authSvc, emailPolicy)
 	fmt.Println("OTP handler created")
 	rideHandler := handlers.NewRideHandler(rideSvc)
+	rideHandler.UseRideIdempotency(rideSvc)
 	subscriptionHandler := handlers.NewSubscriptionHandler(subscriptionSvc)
 	fmt.Println("Subscription handler created")
 	notificationHandler := handlers.NewNotificationHandler(notificationSvc)
@@ -381,6 +382,9 @@ func main() {
 		for lifecycleCtx.Err() == nil {
 			if err := rideSvc.ReconcileRideLifecycle(lifecycleCtx, time.Now()); err != nil && lifecycleCtx.Err() == nil {
 				slog.Warn("ride lifecycle sweep failed", "error", err)
+			}
+			if err := rideSvc.PruneRideIdempotency(lifecycleCtx); err != nil && lifecycleCtx.Err() == nil {
+				slog.Warn("ride idempotency cleanup failed")
 			}
 			select {
 			case <-lifecycleCtx.Done():

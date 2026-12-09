@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -33,13 +34,18 @@ type RideService interface {
 	GetActiveRidesForUser(userID uint) ([]models.RideProgressResp, error)
 }
 type RideHandler struct {
-	rideSvc RideService
+	rideSvc     RideService
+	idempotency func(context.Context, uint, string, [32]byte, func(*services.RideSvc) ([]byte, error)) ([]byte, error)
 }
 
 func NewRideHandler(rideSvc RideService) *RideHandler {
 	return &RideHandler{
 		rideSvc: rideSvc,
 	}
+}
+
+func (h *RideHandler) UseRideIdempotency(service *services.RideSvc) {
+	h.idempotency = service.RunIdempotentRideMutation
 }
 
 func (h *RideHandler) CreateRide(c *gin.Context) {
@@ -60,20 +66,74 @@ func (h *RideHandler) CreateRide(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.rideSvc.CreateRide(uint(userID.(int)), req)
-	switch {
-	case errors.Is(err, services.ErrDriverNotVerified):
-		rideVerificationError(c, http.StatusForbidden, "driver_not_verified", "Use a vehicle with current driver document approvals to create a ride")
-		return
-	case errors.Is(err, services.ErrDriverVerificationUnavailable):
-		rideVerificationError(c, http.StatusServiceUnavailable, "driver_verification_unavailable", "Could not check driver verification")
-		return
-	case err != nil:
-		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
+	caller := uint(userID.(int))
+	fingerprintInput := req
+	fingerprintInput.DepartureTime = req.DepartureTime.UTC()
+	h.writeRideMutation(c, caller, "create", fingerprintInput, "Ride created successfully", func(service RideService) (any, error) {
+		return service.CreateRide(caller, req)
+	})
+}
+
+func (h *RideHandler) writeRideMutation(c *gin.Context, caller uint, operation string, input any, message string, mutate func(RideService) (any, error)) {
+	keys := c.Request.Header.Values("Idempotency-Key")
+	if len(keys) == 0 {
+		data, err := mutate(h.rideSvc)
+		if err != nil {
+			writeRideMutationError(c, err)
+			return
+		}
+		utils.SuccJSON(c, message, data)
 		return
 	}
+	if len(keys) != 1 || !validRideIdempotencyKey(keys[0]) {
+		rideVerificationError(c, http.StatusBadRequest, "invalid_idempotency_key", "Supply one Idempotency-Key of 1 to 128 ASCII letters, digits, dots, dashes, underscores, or colons")
+		return
+	}
+	if h.idempotency == nil {
+		writeRideMutationError(c, services.ErrRideIdempotencyUnavailable)
+		return
+	}
+	fingerprint, err := json.Marshal(struct {
+		Operation string
+		Input     any
+	}{operation, input})
+	if err != nil {
+		utils.ErrJSON(c, http.StatusBadRequest, "Invalid ride request")
+		return
+	}
+	body, err := h.idempotency(c.Request.Context(), caller, keys[0], sha256.Sum256(fingerprint), func(service *services.RideSvc) ([]byte, error) {
+		data, err := mutate(service)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(utils.SuccResp{Message: message, Data: data})
+	})
+	if err != nil {
+		writeRideMutationError(c, err)
+		return
+	}
+	c.Data(http.StatusOK, "application/json; charset=utf-8", body)
+}
 
-	utils.SuccJSON(c, "Ride created successfully", resp)
+func validRideIdempotencyKey(key string) bool {
+	return len(key) >= 1 && len(key) <= 128 && !strings.ContainsFunc(key, func(ch rune) bool {
+		return !(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || strings.ContainsRune("._-:", ch))
+	})
+}
+
+func writeRideMutationError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, services.ErrRideIdempotencyConflict):
+		rideVerificationError(c, http.StatusConflict, "idempotency_key_conflict", "Idempotency key already used for a different ride request")
+	case errors.Is(err, services.ErrRideIdempotencyUnavailable):
+		rideVerificationError(c, http.StatusServiceUnavailable, "idempotency_unavailable", "Ride idempotency is temporarily unavailable")
+	case errors.Is(err, services.ErrDriverNotVerified):
+		rideVerificationError(c, http.StatusForbidden, "driver_not_verified", "Use a vehicle with current driver document approvals to create a ride")
+	case errors.Is(err, services.ErrDriverVerificationUnavailable):
+		rideVerificationError(c, http.StatusServiceUnavailable, "driver_verification_unavailable", "Could not check driver verification")
+	default:
+		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
+	}
 }
 
 func (h *RideHandler) DeleteRide(c *gin.Context) {
@@ -254,13 +314,10 @@ func (h *RideHandler) JoinRide(c *gin.Context) {
 		return
 	}
 
-	err = h.rideSvc.JoinRide(uint(userID.(int)), uint(rideID))
-	if err != nil {
-		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	utils.SuccJSON(c, "Successfully joined the ride", nil)
+	caller, id := uint(userID.(int)), uint(rideID)
+	h.writeRideMutation(c, caller, "join", id, "Successfully joined the ride", func(service RideService) (any, error) {
+		return nil, service.JoinRide(caller, id)
+	})
 }
 
 func (h *RideHandler) LeaveRide(c *gin.Context) {
@@ -277,13 +334,10 @@ func (h *RideHandler) LeaveRide(c *gin.Context) {
 		return
 	}
 
-	err = h.rideSvc.LeaveRide(uint(userID.(int)), uint(rideID))
-	if err != nil {
-		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	utils.SuccJSON(c, "Successfully left the ride", nil)
+	caller, id := uint(userID.(int)), uint(rideID)
+	h.writeRideMutation(c, caller, "leave", id, "Successfully left the ride", func(service RideService) (any, error) {
+		return nil, service.LeaveRide(caller, id)
+	})
 }
 
 func (h *RideHandler) GetAllRides(c *gin.Context) {
