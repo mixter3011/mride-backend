@@ -913,8 +913,10 @@ paths:
       summary: Get the driver verification summary for a joined ride
       description: >
         The caller must have an active passenger membership on a scheduled or
-        started ride. The summary shows the vehicle declared for the ride and
-        reports verified as false while approval records are unavailable.
+        started ride. The verified label requires a linked vehicle with current
+        driving licence, registration and insurance approvals for the ride's driver
+        and a matching plate. For rides without a matching link, the summary can
+        show the declared vehicle details with verified set to false.
       security:
         - bearerAuth: []
       parameters:
@@ -943,12 +945,24 @@ paths:
                       verified: {type: boolean, example: false}
                       vehicle_model:
                         type: string
-                        description: Vehicle model declared for the ride, when present.
+                        description: Registered model when linked approval details are available, or the model declared for the ride.
                       masked_plate:
                         type: string
                         pattern: '^\*{4}[0-9]{4}$'
                         description: Four mask characters and the plate's final four digits, when available.
                         example: '****0123'
+                      licence_expires_on:
+                        type: string
+                        format: date
+                        description: Driving licence approval expiry in India, when current.
+                      registration_expires_on:
+                        type: string
+                        format: date
+                        description: Registration approval expiry for the linked vehicle in India, when current.
+                      insurance_expires_on:
+                        type: string
+                        format: date
+                        description: Insurance approval expiry for the linked vehicle in India, when current.
         '400':
           description: Invalid ride ID. The error code is `invalid_ride_id`.
           content:

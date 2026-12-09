@@ -31,7 +31,7 @@ func setupRideApprovals(t *testing.T, db *gorm.DB) {
 	require.NoError(t, db.Exec(`
 		CREATE TABLE driver_profiles (user_id integer PRIMARY KEY, status text, created_at datetime, updated_at datetime);
 		CREATE TABLE vehicles (id integer PRIMARY KEY, driver_user_id integer, registration_plate text, model text, created_at datetime, updated_at datetime);
-		CREATE TABLE driver_documents (id integer PRIMARY KEY, driver_user_id integer, vehicle_id integer, kind text, object_key text, created_at datetime);
+		CREATE TABLE driver_documents (id integer PRIMARY KEY, driver_user_id integer, vehicle_id integer, kind text, object_key text, number_ciphertext blob, created_at datetime);
 		CREATE TABLE driver_document_decisions (document_id integer PRIMARY KEY, decision text, expires_on date, decided_at datetime);
 	`).Error)
 }

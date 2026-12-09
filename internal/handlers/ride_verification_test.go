@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"mride-backend/internal/middleware"
 	"mride-backend/internal/models"
@@ -49,6 +50,7 @@ func TestRideDriverVerification(t *testing.T) {
 	}
 	joined := rideWithMember("scheduled", passengerID, "active")
 	started := rideWithMember("started", passengerID, "active")
+	unlinked := rideWithMember("active", passengerID, "active")
 	otherRide := rideWithMember("active", otherID, "active")
 	left := rideWithMember("active", passengerID, "left")
 	cancelled := rideWithMember("cancelled", passengerID, "active")
@@ -95,4 +97,60 @@ func TestRideDriverVerification(t *testing.T) {
 	}
 	require.Equal(t, missing.Body.String(), getRide(joined, otherToken, http.StatusNotFound).Body.String())
 	require.Equal(t, missing.Body.String(), getRide(joined, driverToken, http.StatusNotFound).Body.String())
+
+	setupRideApprovals(t, db)
+	now := time.Date(2031, 3, 7, 18, 29, 59, 0, time.UTC)
+	db.NowFunc = func() time.Time { return now }
+	require.NoError(t, db.Exec("INSERT INTO driver_profiles (user_id, status, created_at, updated_at) VALUES (?, 'verified', ?, ?)", driverID, now, now).Error)
+	for _, vehicle := range []struct {
+		id           int
+		plate, model string
+	}{{10, "HR51AB0123", "Approved Compact"}, {11, "HR51CD6789", "Other Approved Vehicle"}} {
+		require.NoError(t, db.Exec("INSERT INTO vehicles (id, driver_user_id, registration_plate, model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+			vehicle.id, driverID, vehicle.plate, vehicle.model, now, now).Error)
+	}
+	for _, document := range []struct {
+		id           uint
+		vehicle      any
+		kind, expiry string
+	}{
+		{1, nil, "driving_licence", "2031-04-05"},
+		{2, 10, "registration", "2031-04-04"}, {3, 10, "insurance", "2031-03-07"},
+		{4, 11, "registration", "2031-04-02"}, {5, 11, "insurance", "2031-04-01"},
+	} {
+		require.NoError(t, db.Exec("INSERT INTO driver_documents (id, driver_user_id, vehicle_id, kind, object_key, number_ciphertext, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+			document.id, driverID, document.vehicle, document.kind, fmt.Sprintf("private-document-%d", document.id), []byte("private-number-fixture"), now).Error)
+		require.NoError(t, db.Exec("INSERT INTO driver_document_decisions (document_id, decision, expires_on, decided_at) VALUES (?, 'approved', ?, ?)",
+			document.id, document.expiry, now).Error)
+	}
+	for _, id := range []uint{joined, started, otherRide} {
+		require.NoError(t, db.Model(&models.Ride{}).Where("id = ?", id).Update("verified_vehicle_id", 10).Error)
+	}
+	for _, id := range []uint{joined, started} {
+		verified := getRide(id, passengerToken, http.StatusOK)
+		require.Equal(t, "no-store", verified.Header().Get("Cache-Control"))
+		require.JSONEq(t, `{
+			"message":"Driver verification summary retrieved successfully",
+			"data":{"verified":true,"vehicle_model":"Approved Compact","masked_plate":"****0123",
+			"licence_expires_on":"2031-04-05","registration_expires_on":"2031-04-04","insurance_expires_on":"2031-03-07"}
+		}`, verified.Body.String())
+	}
+	require.Equal(t, missing.Body.String(), getRide(otherRide, passengerToken, http.StatusNotFound).Body.String())
+	require.Equal(t, missing.Body.String(), getRide(joined, otherToken, http.StatusNotFound).Body.String())
+	const declaredSummary = `{
+		"message":"Driver verification summary retrieved successfully",
+		"data":{"verified":false,"vehicle_model":"Fixture Hatchback","masked_plate":"****0123"}
+	}`
+	require.JSONEq(t, declaredSummary, getRide(unlinked, passengerToken, http.StatusOK).Body.String())
+	require.NoError(t, db.Model(&models.Ride{}).Where("id = ?", started).Update("verified_vehicle_id", 11).Error)
+	require.JSONEq(t, declaredSummary, getRide(started, passengerToken, http.StatusOK).Body.String())
+
+	now = now.Add(time.Second) // Midnight in India, while the profile still says verified.
+	require.JSONEq(t, `{
+		"message":"Driver verification summary retrieved successfully",
+		"data":{"verified":false,"vehicle_model":"Approved Compact","masked_plate":"****0123",
+		"licence_expires_on":"2031-04-05","registration_expires_on":"2031-04-04"}
+	}`, getRide(joined, passengerToken, http.StatusOK).Body.String())
+	require.NoError(t, db.Exec("UPDATE driver_document_decisions SET decision = 'rejected', expires_on = NULL WHERE document_id = 2").Error)
+	require.JSONEq(t, declaredSummary, getRide(joined, passengerToken, http.StatusOK).Body.String())
 }

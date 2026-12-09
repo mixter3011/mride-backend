@@ -31,9 +31,9 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T12c | Connect OCR and the remaining verification rules to driver submissions | [x] | T11d, T12b | Check document formats, fuzzy name matching, cross-account duplicate hashes, blur, and screenshots. Persist findings for `needs_review` while keeping OCR-only submissions publicly `submitted`. Provider failures remain eligible for retry |
 | T12d | Add feature-flagged admin endpoints to list, approve, and reject documents and remove avatars | [x] | T12c, T07c | Tests cover the flag, admin authorization, approval and rejection, and avatar removal |
 | T12e | Add the nightly driver document expiry job | [x] | T12d | Tests use a fake clock to cover expiry and repeat-safe reminders at 14, 7, and 1 days |
-| T13 | Ride creation gate and passenger verification summary (T13a–T13c) | [~] | T12 | Creation requires approval and a matching approved RC plate. Passenger access and response tests cover cross-ride requests and exclude raw images, document numbers, dates of birth, and addresses |
+| T13 | Ride creation gate and passenger verification summary (T13a–T13c) | [x] | T12 | Creation requires approval and a matching approved RC plate. Passenger access and response tests cover cross-ride requests and exclude raw images, document numbers, dates of birth, and addresses |
 | T13b | Enforce the driver approval and approved RC plate match on ride creation | [x] | T12d | `POST /rides` returns 403 `driver_not_verified` unless the caller is approved and the plate matches an approved RC. Store the approved vehicle linkage on new rides and resolve rollout for `POST /ride/create` |
-| T13c | Return approval-backed verification and validity dates to authorized passengers | [ ] | T13a, T13b | Only linked and currently approved vehicles receive the verified label. Responses contain only the label, vehicle model, masked plate, and available validity dates |
+| T13c | Return approval-backed verification and validity dates to authorized passengers | [x] | T13a, T13b | Only linked and currently approved vehicles receive the verified label. Responses contain only the label, vehicle model, masked plate, and available validity dates |
 | T14 | Notifications and chat list (T14a–T14d) | [~] | T04 | Tested timestamp and legacy row handling, typed notifications, grouping, deep links, and richer chat lists |
 | T14b | Add typed notification metadata and `deep_link` to the existing notification API | [x] | T14a | List, read, read-all, and unread-count retain caller scope. Tests cover typed payloads and malformed legacy data |
 | T14c | Group consecutive unread chat notifications | [x] | T14b | Tests cover boundaries across conversations, read rows, and other event types, plus consistent read counts |
@@ -103,6 +103,13 @@ Full criteria, curl examples, and rollout notes are in [the completed-task archi
 Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
 
 ## Client contract changes (agent appends as it goes)
+
+- T13c extends `GET /rides/{id}/driver-verification` for active passengers. `verified` is true only for a matching linked vehicle with current licence, registration, and insurance approvals. The response can include the linked vehicle's registered model and optional `licence_expires_on`, `registration_expires_on`, and `insurance_expires_on` dates in `YYYY-MM-DD` using India's civil day. Unlinked rides keep their declared model and masked plate when available and return `verified: false`.
+
+  ```sh
+  curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+    "${API_BASE_URL}/rides/${RIDE_ID}/driver-verification"
+  ```
 
 - T13b adds `POST /rides` as an alias of `POST /ride/create`. Both accept the existing request body. With `REQUIRE_DRIVER_VERIFICATION=true`, creation returns HTTP 403 `driver_not_verified` unless current licence, registration, and insurance approvals cover a vehicle owned by the caller whose registered plate matches `car_number`. ASCII case, spaces, and hyphens are ignored during matching. Enabling the flag changes when existing clients can create rides. The flag defaults to false.
 
@@ -360,6 +367,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T14d] Which JSON field and raw timestamp did the affected Notifications item use for "57w ago"? Please provide the redacted field and value, plus the Flutter parsing and formatting expression if available. The reported Oct 23–28 dates are consistent with 57 full weeks on Dec 2, 2026 if the rows date to 2025. The actual item and parser are unverified.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-09 — T13c — done
+
+- Added current approval checks and optional civil expiry dates to the passenger-only summary. Tests cover cross-ride access, redaction, and expiry without the nightly sweep. Build, vet, the full Go race suite, and disposable PostgreSQL 15 passed.
+- Requested T13 batch complete. See Operator actions for the T13b rollout.
+- Production rollout is pending. Unlinked rides retain the declared vehicle summary with verified set to false.
 
 ### 2026-12-09 — T13b — done
 

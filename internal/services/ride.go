@@ -130,6 +130,10 @@ type rideVehicleApprovals struct {
 	InsuranceExpiry    string
 }
 
+func (v rideVehicleApprovals) complete(licenceExpiry string) bool {
+	return licenceExpiry != "" && v.RegistrationExpiry != "" && v.InsuranceExpiry != ""
+}
+
 func currentDriverApprovals(db *gorm.DB, userID uint) (string, map[uint]rideVehicleApprovals, error) {
 	var documents []struct {
 		Kind      verification.DocumentKind
@@ -180,12 +184,9 @@ func approvedRideVehicle(db *gorm.DB, userID uint, carNumber string) (uint, erro
 		return 0, fmt.Errorf("%w: %w", ErrDriverVerificationUnavailable, err)
 	}
 	var matched uint
-	if licenceExpiry != "" {
-		for id, vehicle := range vehicles {
-			if id > matched && vehicle.RegistrationExpiry != "" && vehicle.InsuranceExpiry != "" &&
-				verification.NormalizePlate(vehicle.Plate) == plate {
-				matched = id
-			}
+	for id, vehicle := range vehicles {
+		if id > matched && vehicle.complete(licenceExpiry) && verification.NormalizePlate(vehicle.Plate) == plate {
+			matched = id
 		}
 	}
 	if matched == 0 {
