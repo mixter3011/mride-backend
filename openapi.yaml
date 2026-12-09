@@ -746,12 +746,43 @@ paths:
     post:
       summary: Create an account and issue its first session
       parameters:
-        - $ref: '#/components/parameters/RefreshRotation'
+      - $ref: '#/components/parameters/RefreshRotation'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                full_name:
+                  type: string
+                  minLength: 2
+                  maxLength: 100
+                email:
+                  type: string
+                  format: email
+                phone:
+                  type: string
+                password:
+                  type: string
+                  writeOnly: true
+                  minLength: 8
+                confirm_password:
+                  type: string
+                  writeOnly: true
+                  minLength: 8
+              required:
+              - full_name
+              - email
+              - phone
+              - password
+              - confirm_password
       responses:
         '200':
           description: Account created with data.token, data.refresh_token, and data.user.
         '400':
-          description: Invalid signup details or an email already registered, including case variants.
+          description: Invalid signup details or an email already registered, including
+            case variants.
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
         '413':
@@ -763,6 +794,24 @@ paths:
       summary: Sign in and create an independent session
       parameters:
         - $ref: '#/components/parameters/RefreshRotation'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  writeOnly: true
+                phone:
+                  type: string
+              required:
+              - email
+              - password
       responses:
         '200':
           description: Signed in with data.token, data.refresh_token, and data.user.
@@ -829,6 +878,18 @@ paths:
       description: The code expires after ten minutes and is bound to the signed-in account and email address.
       security:
         - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  format: email
+              required:
+              - email
       responses:
         '200':
           description: Email OTP sent.
@@ -847,6 +908,24 @@ paths:
       summary: Verify the OTP for an eligible email address
       security:
         - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  format: email
+                code:
+                  type: string
+                  writeOnly: true
+                  minLength: 6
+                  maxLength: 6
+              required:
+              - email
+              - code
       responses:
         '200':
           description: Email OTP verified.
@@ -865,6 +944,17 @@ paths:
       summary: Send a phone OTP for an eligible account
       security:
         - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                phone:
+                  type: string
+              required:
+              - phone
       responses:
         '200':
           description: Phone OTP sent.
@@ -881,6 +971,23 @@ paths:
       summary: Verify the signed-in account's current phone
       security:
         - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                phone:
+                  type: string
+                code:
+                  type: string
+                  writeOnly: true
+                  minLength: 6
+                  maxLength: 6
+              required:
+              - phone
+              - code
       responses:
         '200':
           description: Phone verified.
@@ -898,6 +1005,23 @@ paths:
       description: A replacement email address must meet the institute email policy.
       security:
         - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                full_name:
+                  type: string
+                  minLength: 2
+                  maxLength: 100
+                email:
+                  type: string
+                  format: email
+              required:
+              - full_name
+              - email
       responses:
         '200':
           description: Profile updated.
@@ -912,6 +1036,17 @@ paths:
       summary: Send a phone-change OTP for an eligible account
       security:
         - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                phone:
+                  type: string
+              required:
+              - phone
       responses:
         '200':
           description: Phone-change OTP sent.
@@ -928,6 +1063,20 @@ paths:
       summary: Verify and apply the signed-in account's pending phone change
       security:
         - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                otp:
+                  type: string
+                  writeOnly: true
+                  minLength: 6
+                  maxLength: 6
+              required:
+              - otp
       responses:
         '200':
           description: Phone number updated.
@@ -1420,6 +1569,642 @@ paths:
           $ref: '#/components/responses/AuthFailure'
         '404':
           description: Place not found for this caller.
+  /notifications/{id}/read:
+    put:
+      summary: Mark a caller-owned notification as read
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Acknowledges the request. An unavailable ID changes no rows.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                required:
+                - message
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '500':
+          description: Request could not be completed.
+        '400':
+          description: Invalid arguments or the caller lacks access to the requested
+            resource.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+  /notifications/read-all:
+    put:
+      summary: Mark all caller-owned notifications as read
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Notifications marked as read.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                required:
+                - message
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '500':
+          description: Request could not be completed.
+  /notifications/unread-count:
+    get:
+      summary: Count individual unread notifications
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Unread count for the caller.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      unread_count:
+                        type: integer
+                    required:
+                    - unread_count
+                required:
+                - message
+                - data
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '500':
+          description: Request could not be completed.
+  /push/unregister:
+    post:
+      summary: Deactivate the caller-owned device registration
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Device unregistered.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                required:
+                - message
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '500':
+          description: Request could not be completed.
+        '400':
+          description: Invalid arguments or the caller lacks access to the requested
+            resource.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                token:
+                  type: string
+                  writeOnly: true
+              required:
+              - token
+      description: Available when the server initializes FCM.
+  /push/devices:
+    get:
+      summary: List device tokens for the caller
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Caller-owned device registrations. Treat token values as sensitive.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      tokens:
+                        type: array
+                        nullable: true
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            user_id:
+                              type: integer
+                            token:
+                              type: string
+                            platform:
+                              type: string
+                            is_active:
+                              type: boolean
+                            last_used:
+                              type: string
+                              format: date-time
+                            created_at:
+                              type: string
+                              format: date-time
+                            updated_at:
+                              type: string
+                              format: date-time
+                      count:
+                        type: integer
+                required:
+                - message
+                - data
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '500':
+          description: Request could not be completed.
+      description: Available when the server initializes FCM.
+  /rides/my:
+    get:
+      summary: List the caller’s created and joined rides
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Created rides followed by joined rides.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: array
+                    nullable: true
+                    items:
+                      type: object
+                required:
+                - message
+                - data
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '500':
+          description: Request could not be completed.
+  /ride/{id}/start:
+    post:
+      summary: Start a ride you drive
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Ride started.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                required:
+                - message
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '500':
+          description: Request could not be completed.
+        '400':
+          description: Invalid arguments or the caller lacks access to the requested
+            resource.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                estimated_duration:
+                  type: integer
+                  minimum: 1
+                  maximum: 600
+                latitude:
+                  type: number
+                longitude:
+                  type: number
+              required:
+              - estimated_duration
+  /ride/{id}/complete:
+    post:
+      summary: Complete a started ride you drive
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Ride completed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                required:
+                - message
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '500':
+          description: Request could not be completed.
+        '400':
+          description: Invalid arguments or the caller lacks access to the requested
+            resource.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+  /ride/{id}/chat/send:
+    post:
+      summary: Send a message to ride participants
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Message sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/ChatMessage'
+                required:
+                - message
+                - data
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '500':
+          description: Request could not be completed.
+        '400':
+          description: Invalid arguments or the caller lacks access to the requested
+            resource.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message:
+                  type: string
+                  minLength: 1
+                  maxLength: 500
+              required:
+              - message
+  /ride/{id}/chat/history:
+    get:
+      summary: Read participant-only ride chat history
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Chat history.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      messages:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/ChatMessage'
+                      count:
+                        type: integer
+                    required:
+                    - messages
+                    - count
+                required:
+                - message
+                - data
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '500':
+          description: Request could not be completed.
+        '400':
+          description: Invalid arguments or the caller lacks access to the requested
+            resource.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          default: 50
+      - name: offset
+        in: query
+        schema:
+          type: integer
+          default: 0
+  /ride/{id}/chat/mark-read:
+    post:
+      summary: Mark ride chat as read for the caller
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Chat marked as read.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                required:
+                - message
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '500':
+          description: Request could not be completed.
+        '400':
+          description: Invalid arguments or the caller lacks access to the requested
+            resource.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+  /ride/{id}/chat/can-send:
+    get:
+      summary: Check whether the caller can send to ride chat
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Chat eligibility.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      can_send:
+                        type: boolean
+                      reason:
+                        type: string
+                    required:
+                    - can_send
+                    - reason
+                required:
+                - message
+                - data
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '500':
+          description: Request could not be completed.
+        '400':
+          description: Invalid arguments or the caller lacks access to the requested
+            resource.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+  /subscription/{id}/chat/send:
+    post:
+      summary: Send a message to subscription participants
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Message sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/ChatMessage'
+                required:
+                - message
+                - data
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '500':
+          description: Request could not be completed.
+        '400':
+          description: Invalid arguments or the caller lacks access to the requested
+            resource.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message:
+                  type: string
+                  minLength: 1
+                  maxLength: 500
+              required:
+              - message
+  /subscription/{id}/chat/history:
+    get:
+      summary: Read participant-only subscription chat history
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Chat history.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      messages:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/ChatMessage'
+                      count:
+                        type: integer
+                    required:
+                    - messages
+                    - count
+                required:
+                - message
+                - data
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '500':
+          description: Request could not be completed.
+        '400':
+          description: Invalid arguments or the caller lacks access to the requested
+            resource.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          default: 50
+      - name: offset
+        in: query
+        schema:
+          type: integer
+          default: 0
+  /subscription/{id}/chat/mark-read:
+    post:
+      summary: Mark subscription chat as read for the caller
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Chat marked as read.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                required:
+                - message
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '500':
+          description: Request could not be completed.
+        '400':
+          description: Invalid arguments or the caller lacks access to the requested
+            resource.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+  /subscription/{id}/chat/can-send:
+    get:
+      summary: Check whether the caller can send to subscription chat
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Chat eligibility.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      can_send:
+                        type: boolean
+                      reason:
+                        type: string
+                    required:
+                    - can_send
+                    - reason
+                required:
+                - message
+                - data
+        '401':
+          $ref: '#/components/responses/LegacyAuthFailure'
+        '500':
+          description: Request could not be completed.
+        '400':
+          description: Invalid arguments or the caller lacks access to the requested
+            resource.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
 components:
   requestBodies:
     SavedPlaceInput:
@@ -1662,6 +2447,24 @@ components:
         to the refresh endpoint. Rotating sessions issue 15-minute access tokens.
         Existing non-rotating sessions keep the 24-hour access-token lifetime.
   schemas:
+    ChatMessage:
+      type: object
+      required: [id, ride_id, sender_id, message, created_at, is_mine, is_read, sender]
+      properties:
+        id: {type: integer}
+        ride_id: {type: integer, description: Subscription ID in subscription chat.}
+        sender_id: {type: integer}
+        message: {type: string}
+        created_at: {type: string, format: date-time}
+        is_mine: {type: boolean}
+        is_read: {type: boolean}
+        sender:
+          type: object
+          required: [id, full_name, avatar_url]
+          properties:
+            id: {type: integer}
+            full_name: {type: string}
+            avatar_url: {$ref: '#/components/schemas/AvatarURL'}
     AvatarURL:
       type: string
       format: uri
