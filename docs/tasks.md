@@ -42,9 +42,9 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T16b | Audit route authorization | [x] | T13 | Add cross-account access tests for routes that read or mutate resources by ID |
 | T16c | Complete app-level rate limits, security headers, and request body limits | [x] | T01d, T06c, T11d | Cover auth, OTP, and document routes with tests for throttling and oversized bodies |
 | T16e | Add `Idempotency-Key` on ride create, join, and leave | [x] | T13b, T16a | Tests cover retries, concurrent identical requests, and conflicting reuse of a key |
-| T17 | Final API and deployment documentation (T17a–T17d) | [~] | all | OpenAPI validates, settings and changed endpoints are documented, and the client handoff lists deferred items and hooks |
+| T17 | Final API and deployment documentation (T17a–T17d) | [x] | all | OpenAPI validates, settings and changed endpoints are documented, and the client handoff lists deferred items and hooks |
 | T17c | Complete OpenAPI and curl examples for new and changed endpoints | [x] | T06–T16 | Published paths and responses match the implemented API and the spec validates |
-| T17d | Finalise the Flutter contract and list deferred items and hooks | [ ] | T17b, T17c | The handoff reflects shipped behavior and explicitly records deferred features |
+| T17d | Finalise the Flutter contract and list deferred items and hooks | [x] | T17b, T17c | The handoff reflects shipped behavior and explicitly records deferred features |
 | T18a | CI: add a test job (build, vet, `go test -race` with a `postgres:15` service) that the deploy job `needs`; deploy only from `main` | [x] | T00 | A failing test blocks deployment |
 | T18b | `docker-compose.staging.yml` (separate project name, database, host, `ENV=staging`) plus `docs/staging.md` | [x] | T17b | Staging can run beside prod without touching its database |
 
@@ -103,6 +103,8 @@ Full criteria, curl examples, and rollout notes are in [the completed-task archi
 Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
 
 ## Client contract changes (agent appends as it goes)
+
+- T17d consolidates the [Flutter handoff](flutter-handoff.md), including session compatibility, rollout flags, notification display, and deferred hooks.
 
 - T17c documents the existing API in [OpenAPI](../openapi.yaml) and [staging curl examples](api-examples.md).
 
@@ -420,6 +422,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T13b] Once T12 approval records are available, may the existing `POST /ride/create` also return 403 `driver_not_verified` so the legacy path enforces the same gate as `POST /rides`? **Answered.** See Operator answers for the rollout flag.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-09 — T17d — done
+
+- Published the Flutter handoff for the checked-in backend contract, including rollout flags and deferred features. Link checks, build, vet, and the full race suite passed.
+- Next requested task is T20.
+- The handoff describes repository behavior. Staging and production rollout checks remain operator steps.
 
 ### 2026-12-09 — T17c — done
 
