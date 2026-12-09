@@ -20,7 +20,7 @@ x-avatar-urls:
     including messages delivered over the existing WebSocket.
   field:
     $ref: '#/components/schemas/AvatarURL'
-  rideCards: [/ride/create, /rides/my, /rides/all, /rides/nearby, /rides/search]
+  rideCards: [/rides, /ride/create, /rides/my, /rides/all, /rides/nearby, /rides/search]
   subscriptionCards:
     - /subscription/create
     - /subscription/{id}
@@ -203,10 +203,15 @@ paths:
           description: Avatar upload issuance limit reached.
         '503':
           description: Email verification or upload authorization is temporarily unavailable.
+  /rides:
+    $ref: '#/paths/~1ride~1create'
   /ride/create:
     post:
       summary: Create a ride
-      description: A published profile photo is required when the operator sets AVATAR_REQUIRED=true.
+      description: >
+        Both creation paths use the same policy. A published profile photo is required when AVATAR_REQUIRED=true.
+        When REQUIRE_DRIVER_VERIFICATION=true, the caller needs a current approved driving licence and
+        current approved registration and insurance for the vehicle whose registered plate matches car_number.
       security:
         - bearerAuth: []
       requestBody:
@@ -232,9 +237,21 @@ paths:
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '403':
-          $ref: '#/components/responses/RideVerificationRequired'
+          description: Email, photo, or driver verification required. A missing approval or mismatched plate returns driver_not_verified.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestPolicyError'
+              example:
+                error: {code: driver_not_verified, message: Use a vehicle with current driver document approvals to create a ride}
         '503':
-          $ref: '#/components/responses/RideVerificationUnavailable'
+          description: A required verification check is temporarily unavailable. Driver approval lookup failures return driver_verification_unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestPolicyError'
+              example:
+                error: {code: driver_verification_unavailable, message: Could not check driver verification}
   /ride/{id}/join:
     post:
       summary: Reserve a seat on a ride

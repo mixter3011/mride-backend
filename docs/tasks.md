@@ -32,7 +32,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T12d | Add feature-flagged admin endpoints to list, approve, and reject documents and remove avatars | [x] | T12c, T07c | Tests cover the flag, admin authorization, approval and rejection, and avatar removal |
 | T12e | Add the nightly driver document expiry job | [x] | T12d | Tests use a fake clock to cover expiry and repeat-safe reminders at 14, 7, and 1 days |
 | T13 | Ride creation gate and passenger verification summary (T13a–T13c) | [~] | T12 | Creation requires approval and a matching approved RC plate. Passenger access and response tests cover cross-ride requests and exclude raw images, document numbers, dates of birth, and addresses |
-| T13b | Enforce the driver approval and approved RC plate match on ride creation | [ ] | T12d | `POST /rides` returns 403 `driver_not_verified` unless the caller is approved and the plate matches an approved RC. Store the approved vehicle linkage on new rides and resolve rollout for `POST /ride/create` |
+| T13b | Enforce the driver approval and approved RC plate match on ride creation | [x] | T12d | `POST /rides` returns 403 `driver_not_verified` unless the caller is approved and the plate matches an approved RC. Store the approved vehicle linkage on new rides and resolve rollout for `POST /ride/create` |
 | T13c | Return approval-backed verification and validity dates to authorized passengers | [ ] | T13a, T13b | Only linked and currently approved vehicles receive the verified label. Responses contain only the label, vehicle model, masked plate, and available validity dates |
 | T14 | Notifications and chat list (T14a–T14d) | [~] | T04 | Tested timestamp and legacy row handling, typed notifications, grouping, deep links, and richer chat lists |
 | T14b | Add typed notification metadata and `deep_link` to the existing notification API | [x] | T14a | List, read, read-all, and unread-count retain caller scope. Tests cover typed payloads and malformed legacy data |
@@ -103,6 +103,17 @@ Full criteria, curl examples, and rollout notes are in [the completed-task archi
 Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
 
 ## Client contract changes (agent appends as it goes)
+
+- T13b adds `POST /rides` as an alias of `POST /ride/create`. Both accept the existing request body. With `REQUIRE_DRIVER_VERIFICATION=true`, creation returns HTTP 403 `driver_not_verified` unless current licence, registration, and insurance approvals cover a vehicle owned by the caller whose registered plate matches `car_number`. ASCII case, spaces, and hyphens are ignored during matching. Enabling the flag changes when existing clients can create rides. The flag defaults to false.
+
+  ```sh
+  # Set DEPARTURE_TIME to a future UTC timestamp in ISO-8601 format.
+  for path in /rides /ride/create; do
+    curl -i "${API_BASE_URL}${path}" -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+      -H 'Content-Type: application/json' \
+      --data "{\"car_number\":\"HR51AB0123\",\"car_model\":\"Hatchback\",\"passenger_count\":2,\"from_location\":\"Campus Gate\",\"to_location\":\"Metro Station\",\"departure_time\":\"${DEPARTURE_TIME}\"}"
+  done
+  ```
 
 - T12e adds the `driver_document_expiry` notification type. Its `data` contains `document_kind`, `expires_on` (an India civil date), and `days_remaining` (14, 7, or 1). `GET /driver/status` returns `expired` after the expiry date if the driver no longer has a complete set of valid approvals.
 
@@ -243,6 +254,14 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Operator actions
 
+- For T13b, keep `REQUIRE_DRIVER_VERIFICATION=false` in the API environment during rollout. Follow the [production backup and rollout instructions](archive/tasks-done.md#t01d-request-policy-examples), then rebuild the API so startup can apply migration `000017`. After drivers can obtain approvals and rollout is complete, set `REQUIRE_DRIVER_VERIFICATION=true` and repeat the rebuild. Rides created with the flag enabled store the approved vehicle link.
+
+  ```sh
+  docker compose -f docker-compose.prod.yml up -d --build app
+  ```
+
+  If OCR is enabled, use the combined Compose command from T12d below.
+
 - For T12e, the API checks approved document expiry at startup and nightly at midnight in India. The expiry date remains valid through the end of that day. Migration `000016` keeps one reminder per document, expiry date, and lead time. A startup sweep sends reminders due that day. Follow the [production backup and rollout instructions](archive/tasks-done.md#t01d-request-policy-examples), then rebuild the API with the existing Compose files. With OCR enabled, run the following command.
 
   ```sh
@@ -341,6 +360,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T14d] Which JSON field and raw timestamp did the affected Notifications item use for "57w ago"? Please provide the redacted field and value, plus the Flutter parsing and formatting expression if available. The reported Oct 23–28 dates are consistent with 57 full weeks on Dec 2, 2026 if the rows date to 2025. The actual item and parser are unverified.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-09 — T13b — done
+
+- Added a default-off gate on both creation routes and stored an owner-scoped vehicle link for approved rides. Build, vet, the full Go race suite, disposable PostgreSQL 15, and synthetic Compose verification passed.
+- Next requested task is T13c.
+- Keep REQUIRE_DRIVER_VERIFICATION=false until the approval rollout is complete. Geocoding used a fixture.
 
 ### 2026-12-09 — T12e — done
 

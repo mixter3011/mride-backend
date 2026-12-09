@@ -145,6 +145,7 @@ func main() {
 	}
 
 	rideSvc := services.NewRideSvc(database, notificationSvc, webSocketSvc)
+	rideSvc.SetDriverVerificationRequired(strings.EqualFold(strings.TrimSpace(os.Getenv("REQUIRE_DRIVER_VERIFICATION")), "true"))
 
 	subscriptionSvc := services.NewSubscriptionSvc(database, notificationSvc)
 	fmt.Println("Subscription service created")
@@ -247,6 +248,7 @@ func main() {
 		protected.PUT("/update/location", authHandler.UpdateLocation)
 
 		protected.POST("/ride/create", requireAvatar, rideHandler.CreateRide)
+		protected.POST("/rides", requireAvatar, rideHandler.CreateRide)
 		protected.GET("/rides/my", rideHandler.GetMyRides)
 		protected.GET("/rides/history", handlers.NewRideHistoryHandler(rideSvc))
 		protected.GET("/rides/:id/driver-verification", handlers.NewRideDriverVerificationHandler(rideSvc))

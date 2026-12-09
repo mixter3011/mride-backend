@@ -7,6 +7,7 @@ import (
 type Ride struct {
 	ID                uint       `json:"id" gorm:"primaryKey"`
 	UserID            uint       `json:"user_id" gorm:"not null;index"`
+	VerifiedVehicleID *uint      `json:"-"`
 	CarNumber         string     `json:"car_number" gorm:"size:20;not null"`
 	CarModel          string     `json:"car_model" gorm:"size:50;not null"`
 	PassengerCount    int        `json:"passenger_count" gorm:"not null;check:passenger_count > 0 AND passenger_count <= 8"`

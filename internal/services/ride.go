@@ -15,15 +15,22 @@ import (
 	"time"
 
 	"mride-backend/internal/models"
+	"mride-backend/internal/verification"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
+var (
+	ErrDriverNotVerified             = errors.New("driver or vehicle lacks current approvals")
+	ErrDriverVerificationUnavailable = errors.New("driver verification is unavailable")
+)
+
 type RideSvc struct {
-	db              *gorm.DB
-	notificationSvc NotificationSvcInterface
-	webSocketSvc    WebSocketInterface
+	db                         *gorm.DB
+	notificationSvc            NotificationSvcInterface
+	webSocketSvc               WebSocketInterface
+	driverVerificationRequired bool
 }
 
 func NewRideSvc(db *gorm.DB, notificationSvc NotificationSvcInterface, webSocketSvc WebSocketInterface) *RideSvc {
@@ -34,6 +41,10 @@ func NewRideSvc(db *gorm.DB, notificationSvc NotificationSvcInterface, webSocket
 	}
 }
 
+func (r *RideSvc) SetDriverVerificationRequired(required bool) {
+	r.driverVerificationRequired = required
+}
+
 func (r *RideSvc) CreateRide(userID uint, req models.CreateRideReq) (*models.RideResp, error) {
 	if req.DepartureTime.Before(time.Now().UTC()) {
 		return nil, fmt.Errorf("departure time must be in the future")
@@ -41,6 +52,12 @@ func (r *RideSvc) CreateRide(userID uint, req models.CreateRideReq) (*models.Rid
 
 	if req.Price != nil && *req.Price < 0 {
 		return nil, fmt.Errorf("price cannot be negative")
+	}
+
+	if r.driverVerificationRequired {
+		if _, err := approvedRideVehicle(r.db, userID, req.CarNumber); err != nil {
+			return nil, err
+		}
 	}
 
 	fromLat, fromLng, err := r.getCoordinates(req.FromLocation)
@@ -69,7 +86,7 @@ func (r *RideSvc) CreateRide(userID uint, req models.CreateRideReq) (*models.Rid
 		Status:         "active",
 	}
 
-	if err := r.db.Create(&ride).Error; err != nil {
+	if err := r.storeNewRide(&ride); err != nil {
 		return nil, err
 	}
 
@@ -83,6 +100,98 @@ func (r *RideSvc) CreateRide(userID uint, req models.CreateRideReq) (*models.Rid
 		User:           user,
 		AvailableSeats: ride.PassengerCount,
 	}, nil
+}
+
+func (r *RideSvc) storeNewRide(ride *models.Ride) error {
+	if !r.driverVerificationRequired {
+		return r.db.Create(ride).Error
+	}
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		// Check again after geocoding, under the same lock used by admin decisions.
+		if err := lockDriverProfile(tx, int(ride.UserID)); err != nil {
+			if errors.Is(err, ErrDriverAdminTarget) {
+				return ErrDriverNotVerified
+			}
+			return fmt.Errorf("%w: %w", ErrDriverVerificationUnavailable, err)
+		}
+		vehicleID, err := approvedRideVehicle(tx, ride.UserID, ride.CarNumber)
+		if err != nil {
+			return err
+		}
+		ride.VerifiedVehicleID = &vehicleID
+		return tx.Create(ride).Error
+	})
+}
+
+type rideVehicleApprovals struct {
+	Plate              string
+	Model              string
+	RegistrationExpiry string
+	InsuranceExpiry    string
+}
+
+func currentDriverApprovals(db *gorm.DB, userID uint) (string, map[uint]rideVehicleApprovals, error) {
+	var documents []struct {
+		Kind      verification.DocumentKind
+		VehicleID *uint
+		Plate     string
+		Model     string
+		ExpiresOn time.Time
+	}
+	err := latestApprovedDriverDocuments(db).
+		Select("d.kind, v.id AS vehicle_id, COALESCE(v.registration_plate, '') AS plate, COALESCE(v.model, '') AS model, a.expires_on").
+		Joins("LEFT JOIN vehicles v ON v.id = d.vehicle_id AND v.driver_user_id = d.driver_user_id").
+		Where("d.driver_user_id = ? AND a.expires_on >= ?", userID, driverReviewDay(db.NowFunc()).Format(time.DateOnly)).
+		Find(&documents).Error
+	if err != nil {
+		return "", nil, err
+	}
+	var licenceExpiry string
+	vehicles := make(map[uint]rideVehicleApprovals)
+	for _, d := range documents {
+		expiry := d.ExpiresOn.Format(time.DateOnly)
+		if d.Kind == verification.DrivingLicence {
+			licenceExpiry = expiry
+			continue
+		}
+		if d.VehicleID == nil {
+			continue
+		}
+		vehicle := vehicles[*d.VehicleID]
+		vehicle.Plate, vehicle.Model = d.Plate, d.Model
+		switch d.Kind {
+		case verification.Registration:
+			vehicle.RegistrationExpiry = expiry
+		case verification.Insurance:
+			vehicle.InsuranceExpiry = expiry
+		}
+		vehicles[*d.VehicleID] = vehicle
+	}
+	return licenceExpiry, vehicles, nil
+}
+
+func approvedRideVehicle(db *gorm.DB, userID uint, carNumber string) (uint, error) {
+	plate := verification.NormalizePlate(carNumber)
+	if plate == "" {
+		return 0, ErrDriverNotVerified
+	}
+	licenceExpiry, vehicles, err := currentDriverApprovals(db, userID)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w", ErrDriverVerificationUnavailable, err)
+	}
+	var matched uint
+	if licenceExpiry != "" {
+		for id, vehicle := range vehicles {
+			if id > matched && vehicle.RegistrationExpiry != "" && vehicle.InsuranceExpiry != "" &&
+				verification.NormalizePlate(vehicle.Plate) == plate {
+				matched = id
+			}
+		}
+	}
+	if matched == 0 {
+		return 0, ErrDriverNotVerified
+	}
+	return matched, nil
 }
 
 func (r *RideSvc) DeleteRide(userID, rideID uint) error {

@@ -4,12 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"mride-backend/internal/models"
+	"mride-backend/internal/services"
 	"mride-backend/internal/utils"
 
 	"github.com/gin-gonic/gin"
@@ -59,7 +61,14 @@ func (h *RideHandler) CreateRide(c *gin.Context) {
 	}
 
 	resp, err := h.rideSvc.CreateRide(uint(userID.(int)), req)
-	if err != nil {
+	switch {
+	case errors.Is(err, services.ErrDriverNotVerified):
+		rideVerificationError(c, http.StatusForbidden, "driver_not_verified", "Use a vehicle with current driver document approvals to create a ride")
+		return
+	case errors.Is(err, services.ErrDriverVerificationUnavailable):
+		rideVerificationError(c, http.StatusServiceUnavailable, "driver_verification_unavailable", "Could not check driver verification")
+		return
+	case err != nil:
 		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
 		return
 	}
