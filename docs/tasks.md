@@ -47,6 +47,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T17d | Finalise the Flutter contract and list deferred items and hooks | [x] | T17b, T17c | The handoff reflects shipped behavior and explicitly records deferred features |
 | T18a | CI: add a test job (build, vet, `go test -race` with a `postgres:15` service) that the deploy job `needs`; deploy only from `main` | [x] | T00 | A failing test blocks deployment |
 | T18b | `docker-compose.staging.yml` (separate project name, database, host, `ENV=staging`) plus `docs/staging.md` | [x] | T17b | Staging can run beside prod without touching its database |
+| T20 | Write a deployment runbook | [x] | T17d | Every Operator action appears once in dependency order, with exact commands for backup, environment, T06e preview and apply, migrations, Traefik, smoke tests, and rollback |
 
 ### Completed
 
@@ -309,6 +310,8 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Operator actions
 
+- T20 provides the [ordered deployment checklist](deploy-runbook.md), including the backup and rollback commands.
+
 - For T16e, follow the [production backup and rollout instructions](archive/tasks-done.md#t01d-request-policy-examples) before rebuilding the API. Startup applies migration `000018`. The API lifecycle worker removes expired replay records in batches.
 
   ```sh
@@ -422,6 +425,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T13b] Once T12 approval records are available, may the existing `POST /ride/create` also return 403 `driver_not_verified` so the legacy path enforces the same gate as `POST /rides`? **Answered.** See Operator answers for the rollout flag.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-09 — T20 — done
+
+- Published the release checklist from backup and environment through the email backfill, migrations, Traefik, probes, and image rollback. Shell checks, synthetic Compose rendering, build, vet, and the full race suite passed.
+- Requested batch complete.
+- Deployment and rollback commands were verified locally with fixture configuration. The rollout is an operator step.
 
 ### 2026-12-09 — T17d — done
 
