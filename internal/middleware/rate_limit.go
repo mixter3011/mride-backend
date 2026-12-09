@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -119,15 +120,36 @@ var rateLimiter = NewRateLimiter()
 func AuthRateLimitMiddleware() gin.HandlerFunc {
 	limiter := newRateLimiter(20, 1)
 	return func(c *gin.Context) {
-		if strings.HasPrefix(c.FullPath(), "/auth/") && !limiter.Allow(c.ClientIP()) {
-			c.Header("Retry-After", "1")
-			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
-				"error": gin.H{"code": "rate_limited", "message": "Too many authentication requests"},
-			})
+		if isAuthPolicyPath(c.FullPath()) && !limiter.Allow(c.ClientIP()) {
+			rejectRateLimit(c, "Too many authentication requests")
 			return
 		}
 		c.Next()
 	}
+}
+
+func isAuthPolicyPath(path string) bool {
+	return strings.HasPrefix(path, "/auth/") || strings.HasPrefix(path, "/update/phone/")
+}
+
+// DriverDocumentRateLimitMiddleware shares a per-account budget across upload
+// authorization and submission. Mount it after access-token authentication.
+func DriverDocumentRateLimitMiddleware() gin.HandlerFunc {
+	limiter := newRateLimiter(10, 1)
+	return func(c *gin.Context) {
+		if userID := c.GetInt("user_id"); userID > 0 && !limiter.Allow(strconv.Itoa(userID)) {
+			rejectRateLimit(c, "Too many driver document requests")
+			return
+		}
+		c.Next()
+	}
+}
+
+func rejectRateLimit(c *gin.Context, message string) {
+	c.Header("Retry-After", "1")
+	c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
+		"error": gin.H{"code": "rate_limited", "message": message},
+	})
 }
 
 func RateLimitMiddleware() gin.HandlerFunc {
@@ -135,6 +157,7 @@ func RateLimitMiddleware() gin.HandlerFunc {
 		ip := c.ClientIP()
 
 		if !rateLimiter.Allow(ip) {
+			c.Header("Retry-After", "1")
 			utils.ErrJSON(c, http.StatusTooManyRequests, "Rate limit exceeded")
 			c.Abort()
 			return

@@ -40,7 +40,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T14d | Enrich chat lists and trace the reported "57w ago" display using an affected payload | [!] | T14a, T07a | Chat list includes route, departure time, role, ride status, unread count, counterpart name, and `avatar_url`. Verify the relative age against the source timestamp and client parsing |
 | T16 | Backend hardening (T16a–T16e) | [~] | T06, T13 | Concurrent joins cannot overbook and authorization tests prevent cross-account access |
 | T16b | Audit route authorization | [x] | T13 | Add cross-account access tests for routes that read or mutate resources by ID |
-| T16c | Complete app-level rate limits, security headers, and request body limits | [ ] | T01d, T06c, T11d | Cover auth, OTP, and document routes with tests for throttling and oversized bodies |
+| T16c | Complete app-level rate limits, security headers, and request body limits | [x] | T01d, T06c, T11d | Cover auth, OTP, and document routes with tests for throttling and oversized bodies |
 | T16e | Add `Idempotency-Key` on ride create, join, and leave | [ ] | T13b, T16a | Tests cover retries, concurrent identical requests, and conflicting reuse of a key |
 | T17 | Final API and deployment documentation (T17a–T17d) | [~] | all | OpenAPI validates, settings and changed endpoints are documented, and the client handoff lists deferred items and hooks |
 | T17c | Complete OpenAPI and curl examples for new and changed endpoints | [ ] | T06–T16 | Published paths and responses match the implemented API and the spec validates |
@@ -103,6 +103,22 @@ Full criteria, curl examples, and rollout notes are in [the completed-task archi
 Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
 
 ## Client contract changes (agent appends as it goes)
+
+- T16c adds the phone-change OTP endpoints to the shared IP authentication budget of 20 requests with one request restored per second. Driver document upload authorization and submission share a per-account budget of 10 requests with one restored per second. Both return HTTP 429 with `error.code=rate_limited` and `Retry-After` when their budget is exhausted. API bodies over 1 MiB return HTTP 413 `body_too_large`. S3 document uploads use their separate authorized size limit. Authentication, phone-change OTP, and driver document responses use `Cache-Control: no-store`.
+
+  ```sh
+  # Use a test account and its phone-change OTP and upload intent.
+  curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+    --data "{\"phone\":\"${TEST_PHONE}\"}" "${API_BASE_URL}/update/phone/request-update"
+  curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+    --data "{\"otp\":\"${TEST_OTP}\"}" "${API_BASE_URL}/update/phone/confirm-update"
+  curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+    --data '{"kind":"driving_licence","content_type":"image/jpeg","size_bytes":1024}' \
+    "${API_BASE_URL}/driver/documents/upload-url"
+  curl -i -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+    --data "{\"documents\":[{\"upload_id\":\"${UPLOAD_ID}\",\"number\":\"FIXTURE-DL\"}]}" \
+    "${API_BASE_URL}/driver/documents/submit"
+  ```
 
 - T16b limits ride progress to the driver and active passengers and WebSocket history to the signed-in account. Unavailable IDs return HTTP 404. Recurring ride details still expose the listing and subscriber count. The `subscribers` array is only returned to the driver or active subscribers when present. Live ride chat requires an active passenger membership or ride ownership, and completed passengers can still read archived rides.
 
@@ -380,6 +396,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T14d] Which JSON field and raw timestamp did the affected Notifications item use for "57w ago"? Please provide the redacted field and value, plus the Flutter parsing and formatting expression if available. The reported Oct 23–28 dates are consistent with 57 full weeks on Dec 2, 2026 if the rows date to 2025. The actual item and parser are unverified.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-09 — T16c — done
+
+- Added phone-change OTP requests to the shared auth budget, introduced a per-account driver document budget, and applied security headers before preflight handling. Oversize and throttle fixtures, build, vet, and the full Go race suite passed.
+- Next requested task is T16e.
+- The request limit tests use synthetic clients and handlers.
 
 ### 2026-12-09 — T16b — done
 

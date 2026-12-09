@@ -95,3 +95,86 @@ func TestAuthRateLimitUsesClientIPBehindTrustedCIDR(t *testing.T) {
 	require.Equal(t, http.StatusTooManyRequests, send("192.0.2.11"))
 	require.Equal(t, http.StatusNoContent, send("192.0.2.12"))
 }
+
+func TestSensitiveRoutePolicies(t *testing.T) {
+	router := gin.New()
+	require.NoError(t, ConfigureTrustedProxies(router, ""))
+	router.Use(SecurityHeaders(), CORSMiddleware("https://app.example.test"), RateLimitMiddleware(), AuthRateLimitMiddleware(), RequestBodyLimit())
+	seen := 0
+	terminal := func(c *gin.Context) {
+		seen++
+		c.Status(http.StatusNoContent)
+	}
+	authPaths := []string{"/auth/signin", "/auth/refresh", "/auth/send-email-otp", "/auth/verify-otp", "/update/phone/request-update", "/update/phone/confirm-update"}
+	for _, path := range authPaths {
+		router.POST(path, terminal)
+	}
+	docs := router.Group("/driver/documents", func(c *gin.Context) {
+		// Stand in for access-token authentication. Each fixture account has its own budget.
+		if c.GetHeader("Authorization") == "Bearer fixture-account-two" {
+			c.Set("user_id", 2)
+		} else {
+			c.Set("user_id", 1)
+		}
+	}, DriverDocumentRateLimitMiddleware())
+	docs.POST("/upload-url", terminal)
+	docs.POST("/submit", terminal)
+	docPaths := []string{"/driver/documents/upload-url", "/driver/documents/submit"}
+
+	request := func(method, path, address, token string, oversized bool) *httptest.ResponseRecorder {
+		t.Helper()
+		var body io.Reader
+		if oversized {
+			body = strings.NewReader(strings.Repeat("x", maxRequestBodyBytes+1))
+		}
+		req := httptest.NewRequest(method, path, body)
+		req.RemoteAddr = address
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Origin", "https://app.example.test")
+		if oversized {
+			req.ContentLength = -1
+			req.TransferEncoding = []string{"chunked"}
+		}
+		out := httptest.NewRecorder()
+		router.ServeHTTP(out, req)
+		require.Equal(t, "nosniff", out.Header().Get("X-Content-Type-Options"))
+		require.Equal(t, "DENY", out.Header().Get("X-Frame-Options"))
+		require.NotEmpty(t, out.Header().Get("Strict-Transport-Security"))
+		require.Equal(t, "https://app.example.test", out.Header().Get("Access-Control-Allow-Origin"))
+		if method != http.MethodOptions {
+			require.Equal(t, "no-store", out.Header().Get("Cache-Control"))
+		}
+		return out
+	}
+	for _, path := range append(authPaths, docPaths...) {
+		out := request(http.MethodPost, path, "192.0.2.81:1234", "fixture-account-one", true)
+		require.Equal(t, http.StatusRequestEntityTooLarge, out.Code)
+		require.Contains(t, out.Body.String(), `"body_too_large"`)
+	}
+	require.Zero(t, seen)
+
+	for i := range 20 {
+		out := request(http.MethodPost, authPaths[i%len(authPaths)], "192.0.2.82:1234", "fixture-account-one", false)
+		require.Equal(t, http.StatusNoContent, out.Code)
+	}
+	for _, path := range authPaths {
+		out := request(http.MethodPost, path, "192.0.2.82:1234", "fixture-account-one", false)
+		require.Equal(t, http.StatusTooManyRequests, out.Code)
+		require.Equal(t, "1", out.Header().Get("Retry-After"))
+		require.Contains(t, out.Body.String(), `"rate_limited"`)
+	}
+
+	for range 10 {
+		out := request(http.MethodPost, docPaths[0], "192.0.2.83:1234", "fixture-account-one", false)
+		require.Equal(t, http.StatusNoContent, out.Code)
+	}
+	for _, path := range docPaths {
+		out := request(http.MethodPost, path, "192.0.2.84:1234", "fixture-account-one", false)
+		require.Equal(t, http.StatusTooManyRequests, out.Code)
+		require.Equal(t, "1", out.Header().Get("Retry-After"))
+		require.Contains(t, out.Body.String(), `"rate_limited"`)
+	}
+	require.Equal(t, http.StatusNoContent, request(http.MethodPost, docPaths[1], "192.0.2.83:1234", "fixture-account-two", false).Code)
+	require.Equal(t, http.StatusNoContent, request(http.MethodOptions, docPaths[1], "192.0.2.83:1234", "fixture-account-one", false).Code)
+	require.Equal(t, 31, seen)
+}

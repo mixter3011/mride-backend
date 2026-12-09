@@ -7,12 +7,19 @@ x-request-policy:
   oversizedBodyResponse:
     $ref: '#/components/responses/BodyTooLarge'
   authRateLimit:
-    pathPrefix: /auth/
+    pathPrefixes: [/auth/, /update/phone/]
     scope: client IP
     burst: 20
     refillPerSecond: 1
     response:
       $ref: '#/components/responses/AuthRateLimited'
+  driverDocumentRateLimit:
+    pathPrefix: /driver/documents/
+    scope: authenticated account
+    burst: 10
+    refillPerSecond: 1
+    response:
+      $ref: '#/components/responses/DriverDocumentRateLimited'
 x-avatar-urls:
   description: >
     User objects include a nullable avatar_url. Chat room rows use avatar_url for
@@ -724,6 +731,10 @@ paths:
           description: Invalid signup details or an email already registered, including case variants.
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
+        '413':
+          $ref: '#/components/responses/BodyTooLarge'
+        '429':
+          $ref: '#/components/responses/AuthRateLimited'
   /auth/signin:
     post:
       summary: Sign in and create an independent session
@@ -736,6 +747,10 @@ paths:
           description: Invalid credentials.
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
+        '413':
+          $ref: '#/components/responses/BodyTooLarge'
+        '429':
+          $ref: '#/components/responses/AuthRateLimited'
   /auth/recovery/request:
     post:
       summary: Request a password recovery code
@@ -757,6 +772,8 @@ paths:
           $ref: '#/components/responses/EmailDomainNotAllowed'
         '429':
           $ref: '#/components/responses/AuthRateLimited'
+        '413':
+          $ref: '#/components/responses/BodyTooLarge'
   /auth/recovery/confirm:
     post:
       summary: Reset a password using a recovery code
@@ -781,6 +798,8 @@ paths:
           $ref: '#/components/responses/EmailDomainNotAllowed'
         '429':
           $ref: '#/components/responses/AuthRateLimited'
+        '413':
+          $ref: '#/components/responses/BodyTooLarge'
   /auth/send-email-otp:
     post:
       summary: Send an OTP to an eligible email address
@@ -797,7 +816,9 @@ paths:
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
         '429':
-          description: OTP resend limit reached.
+          description: The authentication request budget or OTP resend limit is exhausted.
+        '413':
+          $ref: '#/components/responses/BodyTooLarge'
   /auth/verify-email-otp:
     post:
       summary: Verify the OTP for an eligible email address
@@ -812,6 +833,10 @@ paths:
           $ref: '#/components/responses/LegacyAuthFailure'
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
+        '413':
+          $ref: '#/components/responses/BodyTooLarge'
+        '429':
+          $ref: '#/components/responses/AuthRateLimited'
   /auth/send-otp:
     post:
       summary: Send a phone OTP for an eligible account
@@ -825,7 +850,9 @@ paths:
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
         '429':
-          description: OTP resend limit reached.
+          description: The authentication request budget or OTP resend limit is exhausted.
+        '413':
+          $ref: '#/components/responses/BodyTooLarge'
   /auth/verify-otp:
     post:
       summary: Verify the signed-in account's current phone
@@ -838,6 +865,10 @@ paths:
           description: Invalid, expired, used, or locked OTP.
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
+        '413':
+          $ref: '#/components/responses/BodyTooLarge'
+        '429':
+          $ref: '#/components/responses/AuthRateLimited'
   /update/profile:
     put:
       summary: Update the signed-in user's profile
@@ -866,7 +897,9 @@ paths:
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
         '429':
-          description: OTP resend limit reached.
+          description: The authentication request budget or OTP resend limit is exhausted.
+        '413':
+          $ref: '#/components/responses/BodyTooLarge'
   /update/phone/confirm-update:
     post:
       summary: Verify and apply the signed-in account's pending phone change
@@ -879,6 +912,10 @@ paths:
           description: Missing pending change or invalid, expired, used, or locked OTP.
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
+        '413':
+          $ref: '#/components/responses/BodyTooLarge'
+        '429':
+          $ref: '#/components/responses/AuthRateLimited'
   /auth/refresh:
     post:
       summary: Exchange the current refresh token for an access token
@@ -916,6 +953,10 @@ paths:
           description: A JSON refresh token is required.
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
+        '413':
+          $ref: '#/components/responses/BodyTooLarge'
+        '429':
+          $ref: '#/components/responses/AuthRateLimited'
   /auth/logout:
     post:
       summary: Revoke the current session's refresh-token family
@@ -1074,6 +1115,10 @@ paths:
           $ref: '#/components/responses/AuthFailure'
         '503':
           description: Document upload authorization is unavailable.
+        '413':
+          $ref: '#/components/responses/BodyTooLarge'
+        '429':
+          $ref: '#/components/responses/DriverDocumentRateLimited'
   /driver/documents/submit:
     post:
       summary: Submit the caller's uploaded driver documents for review
@@ -1134,6 +1179,10 @@ paths:
           description: The uploaded object is missing or does not match its authorized MIME type and size.
         '503':
           description: Document submission is temporarily unavailable.
+        '413':
+          $ref: '#/components/responses/BodyTooLarge'
+        '429':
+          $ref: '#/components/responses/DriverDocumentRateLimited'
   /admin/driver-documents:
     get:
       summary: List the latest driver documents and internal review findings
@@ -1554,6 +1603,17 @@ components:
             $ref: '#/components/schemas/RequestPolicyError'
           example:
             error: {code: rate_limited, message: Too many authentication requests}
+    DriverDocumentRateLimited:
+      description: HTTP 429. The account exhausted its shared upload authorization and submission budget.
+      headers:
+        Retry-After:
+          schema: {type: integer, example: 1}
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RequestPolicyError'
+          example:
+            error: {code: rate_limited, message: Too many driver document requests}
   securitySchemes:
     bearerAuth:
       type: http

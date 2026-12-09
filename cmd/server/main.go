@@ -178,8 +178,8 @@ func main() {
 	r.Use(gin.CustomRecoveryWithWriter(nil, func(c *gin.Context, _ any) {
 		c.AbortWithStatus(http.StatusInternalServerError)
 	}))
-	r.Use(middleware.CORSMiddleware(cfg.CORSAllowedOrigins))
 	r.Use(middleware.SecurityHeaders())
+	r.Use(middleware.CORSMiddleware(cfg.CORSAllowedOrigins))
 
 	handlers.RegisterHealthProbes(r, sqlDB.PingContext)
 
@@ -227,10 +227,11 @@ func main() {
 	handlers.RegisterSavedPlaces(protected, services.NewSavedPlacesSvc(database))
 	protected.GET("/places/campus", handlers.NewCampusHandler(campus))
 	protected.GET("/places/recent", handlers.NewRecentPlacesHandler(rideSvc))
+	documents := protected.Group("/driver/documents", middleware.DriverDocumentRateLimitMiddleware())
+	documents.POST("/upload-url", handlers.NewDriverDocumentUploadHandler(driverDocumentUploads))
+	documents.POST("/submit", handlers.NewDriverSubmissionHandler(driverSubmissions))
 	{
 		protected.GET("/driver/status", handlers.NewDriverStatusHandler(services.NewDriverSvc(database)))
-		protected.POST("/driver/documents/upload-url", handlers.NewDriverDocumentUploadHandler(driverDocumentUploads))
-		protected.POST("/driver/documents/submit", handlers.NewDriverSubmissionHandler(driverSubmissions))
 		protected.POST("/auth/logout", authHandler.Logout)
 		protected.POST("/auth/logout-all", authHandler.LogoutAll)
 		protected.POST("/auth/send-otp", otpHandler.SendOTP)
