@@ -19,7 +19,7 @@ ARG CI_BUILD=false
 
 RUN if [ "$CI_BUILD" = "false" ]; then echo "Production build - files will be copied"; fi
 RUN if [ "$CI_BUILD" = "false" ]; then cp .env . 2>/dev/null || echo "No .env file"; fi
-RUN if [ "$CI_BUILD" = "false" ]; then cp mride-51861-firebase-adminsdk-fbsvc-08c24a73d0.json . 2>/dev/null || echo "No Firebase JSON"; fi
+RUN if [ "$CI_BUILD" = "false" ]; then cp firebase-mridefront.json . 2>/dev/null || echo "No Firebase JSON"; fi
 
 USER appuser
 EXPOSE 8080
