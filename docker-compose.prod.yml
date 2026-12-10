@@ -31,6 +31,8 @@ services:
     container_name: mride-backend-prod
     restart: unless-stopped
     env_file: .env
+    volumes:
+      - ./firebase-mridefront.json:/run/secrets/firebase.json:ro
     environment:
       - PORT=8080
       - GIN_MODE=release
