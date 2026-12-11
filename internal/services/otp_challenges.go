@@ -27,13 +27,21 @@ const (
 
 var (
 	ErrOTPRateLimited = errors.New("please wait before requesting another OTP")
-	errInvalidOTP     = errors.New("invalid OTP")
-	errExpiredOTP     = errors.New("OTP expired")
+	ErrOTPInvalid     = errors.New("invalid OTP")
+	ErrOTPExpired     = errors.New("OTP expired")
+	ErrOTPLocked      = errors.New("OTP locked")
 )
+
+type OTPResendError struct {
+	RetryAfter time.Duration
+}
+
+func (e *OTPResendError) Error() string { return ErrOTPRateLimited.Error() }
+func (e *OTPResendError) Unwrap() error { return ErrOTPRateLimited }
 
 func (o *OTPSvc) SaveChallenge(userID int, purpose, destination, code string) error {
 	if len(code) != 6 || len(o.challengeKey) == 0 {
-		return errInvalidOTP
+		return ErrOTPInvalid
 	}
 	return o.withOTPAccount(userID, func(tx *gorm.DB) error {
 		now := o.now().UTC()
@@ -43,8 +51,15 @@ func (o *OTPSvc) SaveChallenge(userID int, purpose, destination, code string) er
 			Order("created_at DESC").Limit(otpMaxAttempts).Find(&recent).Error; err != nil {
 			return err
 		}
-		if len(recent) >= otpMaxAttempts || (len(recent) > 0 && now.Before(recent[0].CreatedAt.Add(otpResendDelay))) {
-			return ErrOTPRateLimited
+		var wait time.Duration
+		if len(recent) > 0 {
+			wait = recent[0].CreatedAt.Add(otpResendDelay).Sub(now)
+		}
+		if len(recent) >= otpMaxAttempts {
+			wait = max(wait, recent[otpMaxAttempts-1].CreatedAt.Add(otpLifetime).Sub(now))
+		}
+		if wait > 0 {
+			return &OTPResendError{RetryAfter: wait}
 		}
 		scope := o.otpDigest(userID, purpose, destination, "")
 		return tx.Create(&models.OTPChallenge{
@@ -60,7 +75,7 @@ func (o *OTPSvc) VerifyChallenge(userID int, purpose, destination, code string) 
 }
 
 func (o *OTPSvc) verifyChallenge(userID int, purpose, destination, code string, apply func(*gorm.DB, time.Time) error) error {
-	outcome := errInvalidOTP
+	outcome := ErrOTPInvalid
 	err := o.withOTPAccount(userID, func(tx *gorm.DB) error {
 		var challenge models.OTPChallenge
 		channel, recovery := challengeScope(purpose)
@@ -72,13 +87,19 @@ func (o *OTPSvc) verifyChallenge(userID int, purpose, destination, code string, 
 		if err != nil {
 			return err
 		}
-		if challenge.UsedAt != nil || challenge.Attempts >= otpMaxAttempts ||
+		if challenge.UsedAt != nil ||
 			!hmac.Equal(challenge.DestinationDigest, o.otpDigest(userID, purpose, destination, "")) {
+			return nil
+		}
+		if challenge.Attempts >= otpMaxAttempts {
+			if channel == OTPEmail {
+				outcome = ErrOTPLocked
+			}
 			return nil
 		}
 		now := o.now().UTC()
 		if !now.Before(challenge.ExpiresAt) {
-			outcome = errExpiredOTP
+			outcome = ErrOTPExpired
 			return nil
 		}
 		row := tx.Model(&challenge)
@@ -114,7 +135,7 @@ func challengeScope(purpose string) (string, bool) {
 func (o *OTPSvc) withOTPAccount(userID int, apply func(*gorm.DB) error) error {
 	return o.db.Transaction(func(tx *gorm.DB) error {
 		var user models.User
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&user, userID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("account_deleted_at IS NULL").First(&user, userID).Error; err != nil {
 			return err
 		}
 		return apply(tx)

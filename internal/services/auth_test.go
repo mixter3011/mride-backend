@@ -40,7 +40,6 @@ func TestAuthSignUpSignInLogoutFlow(t *testing.T) {
 	signIn := models.SignInReq{
 		Email:    signUp.Email,
 		Password: signUp.Password,
-		Phone:    "1234567890",
 	}
 	signInResp, err := authSvc.SignIn(signIn)
 	assert.NoError(t, err)

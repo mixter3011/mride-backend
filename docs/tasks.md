@@ -11,7 +11,14 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 - [T00] No local startup is possible (disk space). Verification is by CI. Commands: `go build ./...`, `go vet ./...`, `go test -race ./...`. Close T00 with these recorded in AGENTS.md.
 - [T13b] Apply the gate to both `POST /rides` and legacy `POST /ride/create`, but behind env `REQUIRE_DRIVER_VERIFICATION` (default false) until drivers can actually be approved.
 - [T14d] The "57w ago" came from the Notifications screen. The affected chats were dated Oct 21-28 and the screenshots were taken 2026-12-02, so 57 weeks is probably correct for year-old test data. Treat as a frontend display issue (never show weeks). Change the backend only if a null/zero timestamp is found.
-- Deploys: the operator deploys manually via GitHub Actions to a DigitalOcean droplet (Traefik v3, docker-compose.prod.yml + docker-compose.traefik.yml). There is no local run; there is no staging yet.
+- Deploys: the operator deploys manually via GitHub Actions to a DigitalOcean droplet (Traefik v3, docker-compose.prod.yml + docker-compose.traefik.yml). There is no local run; a staging Compose project exists (T18b) but is not deployed; the production stack runs at mride.saby.to on one DigitalOcean droplet (2 GB RAM).
+- [T21] Not approved yet. Keep it on hold; the Flutter app computes and caches routes per origin and destination pair in the meantime.
+- [T23] Decided: `phone` becomes optional; password policy is 8+ characters, 1 uppercase letter, 1 number. Keep HTTP status codes unchanged and only refine `error.code`; list the old-to-new mapping under Client contract changes.
+- [T23 amendment] The sign-in request currently rejects requests without `phone` (SignInReq.Phone is `required`), which blocks the new email + password sign-in. Make `phone` optional on EVERY auth request struct (signin, signup, OTP, recovery and any other), ignore it on sign-in (it is not a credential), and return validation failures in the standard shape {"error":{"code":"validation_failed","message":"<friendly text>","fields":{"<name>":"<reason>"}}} without internal struct or tag names.
+- [T24] Deletion semantics are a default for the operator to review: anonymise rides and chat messages instead of deleting other users' history, free the email for re-registration, keep only a minimal audit record. Apple requires in-app account deletion for apps with sign-up.
+- [T25] Traefik lives in its own Compose project (`docker-compose.traefik.yml`). Never run the prod Compose file with `--remove-orphans`. The Firebase service-account file lives at the repository root as `firebase-mridefront.json`, is gitignored and dockerignored, and is mounted read-only at `/run/secrets/firebase.json`.
+- [T28] On hold; not needed for TestFlight-internal or Play-internal testing.
+- Execution order for the remaining work: T22, T23, T24, T25, T26, T27. T21 and T28 stay on hold until the operator approves them.
 
 ## Tasks
 
@@ -48,6 +55,14 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T18a | CI: add a test job (build, vet, `go test -race` with a `postgres:15` service) that the deploy job `needs`; deploy only from `main` | [x] | T00 | A failing test blocks deployment |
 | T18b | `docker-compose.staging.yml` (separate project name, database, host, `ENV=staging`) plus `docs/staging.md` | [x] | T17b | Staging can run beside prod without touching its database |
 | T20 | Write a deployment runbook | [x] | T17d | Every Operator action appears once in dependency order, with exact commands for backup, environment, T06e preview and apply, migrations, Traefik, smoke tests, and rollback |
+| T21 | Persist the route on rides: optional `route_polyline` (encoded, size-capped at 16 KB), `distance_m` and `duration_s` accepted on ride create (both create paths) and returned in ride detail, nearby and history responses; validate server-side (polyline decodes, its endpoints are within a tolerance of the ride's pickup and destination, caps enforced); absent fields stay null | [-] | T22 | ON HOLD pending operator approval (set to [ ] to enable). Tests for size limits, invalid polyline and absent fields; additive migration only; `openapi.yaml` and Client contract changes updated; old clients unaffected |
+| T22 | Contract completion (docs only; do not change application code): complete `openapi.yaml` for every route registered in the router, including older ones (ride detail/edit/cancel/join/leave/roster, subscriptions create/list/membership/manage/chat, chat, notifications, device tokens, settings, driver per-document status, places); for each give auth, request and response fields, error codes and idempotency behaviour; list routes that do not exist (account deletion, notification preferences, anything else the Flutter docs mention) as "missing"; refresh `docs/contract-changes.md` | [x] | T20 | Every registered router path appears in `openapi.yaml` or is listed as intentionally undocumented; a test compares the router's route list with the spec and fails on drift; the "missing" list is explicit |
+| T23 | Signup alignment: make `phone` optional (store NULL, never an empty string; existing users and old clients that still send it keep working; SMS verification endpoints unchanged and optional); enforce a password policy on signup, reset and change (minimum 8 characters, at least 1 uppercase letter and 1 number) with error code `weak_password` and a message listing the rules; refine email OTP errors to `otp_invalid`, `otp_expired` and `otp_locked` without changing HTTP status codes; send `Retry-After` on every resend or attempt 429 | [x] | T22 | Tests for each rule and error code; the migration handles NULL phones and the unique index; old payloads still accepted; the contract and Client contract changes list the old-to-new error code mapping |
+| T24 | Account deletion and notification preferences. (a) `DELETE /me` with password re-authentication: revoke all sessions, delete device tokens and notifications, delete avatar and driver-document objects and encrypted numbers from S3 and the database, leave joined rides, cancel upcoming rides the user drives (notify passengers), anonymise remaining ride and chat references ("Deleted user"), scrub PII from the user row and free the email for re-registration, keep only a minimal audit record (hashed user id and timestamp); do the database work in a transaction and retry S3 cleanup from a job. (b) `GET` and `PUT /me/notification-preferences` exposing the existing preferences: ride activity (joins, cancellations), chat messages, and ride reminders with `reminder_lead_minutes` (allowed 10, 15, 30, 60; default 30) | [x] | T22, T23 | Tests: a deleted user cannot sign in or be found, other users' data is intact, S3 deletion failures are retried, preferences are validated and honoured by the push sender; contract and Operator actions updated |
+| T25 | Production Compose and Docker hardening: bind published ports to loopback (`127.0.0.1:5432`; Traefik dashboard `127.0.0.1:8080` with `--api.insecure` removed or the dashboard protected) or remove them; remove the obsolete `version:` keys; mount the Firebase service-account file read-only and set `FIREBASE_CREDENTIALS_FILE`; stop copying `.env` and any `*adminsdk*.json` into images (Dockerfile steps and `.dockerignore`); document single-quoting for env values that contain `$` and add a startup warning when interpolation leaves a value blank, if feasible; remove the invalid GIN index on `ride_subscriptions.recurring_days` (a varchar column) from the model tags or migration | [ ] | T20 | `docker compose config` renders without warnings for the prod files with a sample env; the built image contains no `.env` or key files (document the check command); startup logs show no index error; Operator actions list the exact recreate commands (Traefik is a separate project: never use `--remove-orphans` with the prod file) |
+| T26 | Backups and monitoring runbook: add `scripts/backup.sh` (pg_dump custom format, timestamped, 14-day retention, size check and `pg_restore --list` validation, non-zero exit on failure), a cron example, a documented restore drill into a scratch container, the offsite-copy step, and an uptime check on `/healthz` | [ ] | T20 | The script is idempotent and verified against a throwaway Postgres (CI or a documented dry run); the restore drill is in `docs/deploy-runbook.md`; no secrets in the script (credentials come from the container environment) |
+| T27 | Privacy policy and data-retention draft (for operator and legal review; not legal advice): inventory every personal data field the API stores (account, phone, locations, saved places, chat messages, notifications, device tokens, avatars, driver documents and encrypted numbers, audit logs), purposes, retention, third-party processors (Resend, Twilio, Firebase, AWS, Google Maps), user rights and the deletion path from T24; write `docs/privacy-policy-draft.md` and `docs/data-inventory.md` | [ ] | T24 | Every table and bucket prefix appears in the inventory with a retention note; the draft is clearly marked as unreviewed |
+| T28 | Store-review demo account (only if the operator approves public store submission): one allowlisted reviewer email with a fixed OTP, enabled only when `REVIEW_ACCOUNT_ENABLED=true`, rate-limited, unable to reach other users' data or create rides in real data, with audit logging and a documented kill switch | [-] | T23 | ON HOLD: security-sensitive; do not start without explicit operator approval. Tests prove the OTP bypass applies to that exact address only and that the account cannot read other users' data |
 
 ### Completed
 
@@ -104,6 +119,43 @@ Full criteria, curl examples, and rollout notes are in [the completed-task archi
 Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
 
 ## Client contract changes (agent appends as it goes)
+
+- T24 adds `DELETE /me` with the current `password`. HTTP 204 means the account is erased and its sessions revoked. Clear local account data and tokens after that response. HTTP 403 `invalid_password` means the account is still active. Shared records retain an anonymous `Deleted user` reference. Upcoming rides and recurring subscriptions are cancelled, and affected members receive notifications. Storage cleanup runs after the database transaction and waits out already issued upload forms.
+- T24 adds `GET` and `PUT /me/notification-preferences` for `ride_activity`, `chat_messages`, `ride_reminders`, and `reminder_lead_minutes`. The lead defaults to 30 and supports 10, 15, 30, and 60. Omitted fields keep their values. The new endpoints work with FCM disabled. Existing global push and quiet-hours preferences still apply to FCM delivery.
+
+  ```sh
+  curl -fsS -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/me/notification-preferences"
+  curl -fsS -X PUT -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+    --data '{"chat_messages":false,"reminder_lead_minutes":15}' "${API_BASE_URL}/me/notification-preferences"
+  # Use a dedicated disposable account and a protected JSON file containing its password.
+  curl -i -X DELETE -H "Authorization: Bearer ${DISPOSABLE_ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+    --data @disposable-account-password.json "${API_BASE_URL}/me"
+  ```
+
+- T23 accepts signup with `phone` omitted, null, or blank and returns `data.user.phone: null` for those accounts. Legacy signup payloads with a valid unique phone still work. Sign-in uses email and password, ignores any `phone` field, and accepts existing passwords. The optional SMS send and verify routes use the account's stored phone when omitted. Starting a phone change still needs a valid new number.
+
+  | Previous response | T23 response | HTTP status |
+  |---|---|---|
+  | Binder error string or request field error | `error.code=validation_failed` with `error.fields` keyed by JSON field name | 400 |
+  | Password length error or generic invalid recovery request for a weak new password | `error.code=weak_password` with the rules for signup, reset, and change | 400 |
+  | `invalid OTP` or `Invalid or expired recovery code` | `error.code=otp_invalid` for an invalid, missing, or used email challenge | 400 |
+  | `OTP expired` or `Invalid or expired recovery code` | `error.code=otp_expired` for an expired email challenge | 400 |
+  | `invalid OTP` or `Invalid or expired recovery code` after the attempt limit | `error.code=otp_locked` when the email challenge is locked | 400 |
+  | `otp_rate_limited` or request rate limit | Existing rate limit code and body with `Retry-After` in seconds | 429 |
+
+  New passwords require 8 or more characters, one uppercase letter, one digit, and at most 72 UTF-8 bytes. Recovery requests retain the generic acknowledgement for missing accounts and resend throttling. See [the auth curl examples](api-examples.md#auth-verification-and-profile) for request files and the OpenAPI contract for fields.
+
+  ```sh
+  # Use staging fixture files. signup-no-phone.json and signin-no-phone.json omit phone.
+  curl -i -H 'Content-Type: application/json' --data @signup-no-phone.json "${API_BASE_URL}/auth/signup"
+  curl -i -H 'Content-Type: application/json' --data @signin-no-phone.json "${API_BASE_URL}/auth/signin"
+  curl -i -X PUT -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+    --data @password-change.json "${API_BASE_URL}/update/password"
+  curl -i -X PUT -H "Authorization: Bearer ${ACCESS_TOKEN}" -H 'Content-Type: application/json' \
+    --data @location.json "${API_BASE_URL}/update/location"
+  ```
+
+- T22 completes [openapi.yaml](../openapi.yaml) for all 102 registered router routes (adding 31 previously undocumented routes and enriching schemas), adds `x-missing-routes` and [docs/contract-changes.md](contract-changes.md) explicitly listing missing routes (`DELETE /me`, `GET`/`PUT /me/notification-preferences`, `GET`/`PUT /ride/{id}`, `POST /ride/{id}/cancel`, `GET /ride/{id}/passengers`, `GET /driver/documents`, `POST /ride/{id}/location`), and enforces zero drift via `TestOpenAPIMatchesRouterRoutes` in `internal/contract/openapi_test.go`. No application code changed.
 
 - T17d consolidates the [Flutter handoff](flutter-handoff.md), including session compatibility, rollout flags, notification display, and deferred hooks.
 
@@ -310,6 +362,36 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Operator actions
 
+- T24 startup applies migration `000020` for deletion audit, storage cleanup and reminder preferences. Confirm a fresh backup and rebuild the API with the [deployment runbook](deploy-runbook.md). The API IAM user needs `s3:DeleteObject` on published avatars, temporary avatar uploads, driver documents, and temporary driver uploads in their respective buckets. Keep storage settings available until queues drain. Review bucket versioning and retention separately where old object versions are retained. The API logs `account deletion cleanup deferred` for failed work and retries after five minutes. Inspect the count without retrieving object keys.
+
+  ```sh
+  docker compose -f docker-compose.prod.yml exec -T postgres sh -c \
+    'exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT storage_kind, count(*) FROM account_object_cleanup_jobs GROUP BY storage_kind;"'
+  ```
+
+- T23 keeps the existing nullable `users.phone` column and its unique index. Confirm a fresh backup with the [deployment runbook](deploy-runbook.md) before rolling out. API startup applies migration `000019`, which normalizes future blank writes while preserving real numbers. After startup, preview the count of legacy blank numbers.
+
+  ```sh
+  docker compose -f docker-compose.prod.yml exec -T postgres sh -c \
+    'exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+  SELECT count(*) AS legacy_blank_phones FROM users WHERE phone ~ '^[[:space:]]*$';
+  SQL
+  ```
+
+  If the count is positive, run the following command in batches after confirming the backup. Repeat the preview until it returns zero. The update preserves existing real numbers and their verification state.
+
+  ```sh
+  docker compose -f docker-compose.prod.yml exec -T postgres sh -c \
+    'exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+  WITH batch AS (
+      SELECT id FROM users WHERE phone ~ '^[[:space:]]*$'
+      ORDER BY id LIMIT 1000 FOR UPDATE SKIP LOCKED
+  )
+  UPDATE users AS u SET phone = NULL, phone_verified = false
+  FROM batch WHERE u.id = batch.id;
+  SQL
+  ```
+
 - T20 provides the [ordered deployment checklist](deploy-runbook.md), including the backup and rollback commands.
 
 - For T16e, follow the [production backup and rollout instructions](archive/tasks-done.md#t01d-request-policy-examples) before rebuilding the API. Startup applies migration `000018`. The API lifecycle worker removes expired replay records in batches.
@@ -425,6 +507,24 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T13b] Once T12 approval records are available, may the existing `POST /ride/create` also return 403 `driver_not_verified` so the legacy path enforces the same gate as `POST /rides`? **Answered.** See Operator answers for the rollout flag.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-12 — T24 — done
+
+- Implemented password-confirmed account deletion, cancellation and anonymisation, retryable object cleanup, and caller-scoped preferences. Build, vet, race tests, OpenAPI checks and a disposable PostgreSQL fixture passed.
+- Next requested task is T26.
+- S3 and FCM use mocks in tests. Review the deployment, deletion queue, and bucket version retention under Operator actions.
+
+### 2026-12-12 — T23 — done
+
+- Made phone optional for signup and irrelevant to sign-in, added password rules and typed email OTP errors, and preserved the existing HTTP statuses. Build, vet, the full race suite, OpenAPI validation, and a disposable PostgreSQL 15 migration check passed.
+- T23 checkpoint complete. Startup applies migration 000019. The Operator actions include a preview and batched backfill for legacy blank phones.
+- The initial grep found required bindings on `UpdatePhoneReq.Phone`, `SignUpReq.Phone`, `SignInReq.Phone`, `PhoneVerifyReq.Phone`, and `OTPVerifyReq.Phone` in `internal/models/user.go`. Starting a phone change still needs a valid new number.
+
+### 2026-12-11 — T22 — done
+
+- Completed `openapi.yaml` for all 102 registered router routes, published `docs/contract-changes.md` with an explicit missing-routes list (`DELETE /me`, `/me/notification-preferences`, ride detail/edit/cancel/roster, driver per-document status, live location), and added `internal/contract/openapi_test.go` to fail on router-vs-spec drift. No application code changed.
+- Next eligible task is T23 (signup alignment).
+- `go build ./...`, `go vet ./...`, `go test -race ./internal/contract`, and the full race test suite passed (loopback-socket tests verified outside the sandbox).
 
 ### 2026-12-09 — T20 — done
 

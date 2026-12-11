@@ -2,6 +2,40 @@ openapi: 3.0.3
 info:
   title: MRIDE API
   version: 1.0.0
+  description: >
+    Complete OpenAPI 3.0.3 contract for every HTTP and WebSocket route registered
+    in cmd/server/main.go and its handler registration helpers. Routes referenced
+    by client planning docs that are not yet registered in the router are listed
+    under x-missing-routes and in docs/contract-changes.md.
+x-missing-routes:
+  description: >
+    Routes expected by client planning docs or deferred features that are NOT
+    registered in the backend router as of T22.
+  routes:
+    - route: GET /ride/{id}
+      feature: Single ride detail
+      status: missing
+      notes: RideHandler.GetRide exists in internal/handlers/ride.go but is not registered in cmd/server/main.go.
+    - route: PUT /ride/{id}
+      feature: Ride edit
+      status: missing
+      notes: Not implemented; drivers delete and recreate rides instead.
+    - route: POST /ride/{id}/cancel
+      feature: Ride cancel
+      status: missing
+      notes: Only DELETE /ride/{id}/delete is registered for cancelling/deleting a ride.
+    - route: GET /ride/{id}/passengers
+      feature: Dedicated ride roster
+      status: missing
+      notes: Joined passengers are returned in joined_users on ride list endpoints (e.g. GET /rides/my).
+    - route: GET /driver/documents
+      feature: Driver per-document status
+      status: missing
+      notes: GET /driver/status returns only the account-wide status enum; per-document records are only exposed to admins via GET /admin/driver-documents.
+    - route: POST /ride/{id}/location
+      feature: Live trip tracking
+      status: missing
+      notes: Out of scope (deferred); GET /ride/{id}/progress is elapsed-time based.
 x-request-policy:
   maxBodyBytes: 1048576
   oversizedBodyResponse:
@@ -54,10 +88,23 @@ paths:
       summary: Read progress for a ride you drive or currently participate in
       security: [{bearerAuth: []}]
       parameters:
-        - {name: id, in: path, required: true, schema: {type: integer, minimum: 1}}
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
       responses:
-        '200': {description: Progress for the started ride.}
-        '400': {description: Invalid ID or the authorized ride has yet to start.}
+        '200':
+          description: Progress for the started ride.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data: {$ref: '#/components/schemas/RideProgressResp'}
+        '400':
+          description: Invalid ID or the authorized ride has yet to start.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
         '401': {$ref: '#/components/responses/LegacyAuthFailure'}
         '404':
           description: The ride is unavailable to the caller. The error code is ride_not_found.
@@ -69,27 +116,121 @@ paths:
       summary: Read the signed-in account's connection history
       security: [{bearerAuth: []}]
       parameters:
-        - {name: user_id, in: path, required: true, schema: {type: integer, minimum: 1}}
+        - {name: user_id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
         - {name: limit, in: query, schema: {type: integer, default: 10}}
       responses:
-        '200': {description: Connection history for the signed-in account.}
-        '400': {description: Invalid user ID.}
+        '200':
+          description: Connection history for the signed-in account.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: object
+                    required: [history, count]
+                    properties:
+                      history:
+                        type: array
+                        items: {$ref: '#/components/schemas/ConnectionLog'}
+                      count: {type: integer}
+        '400':
+          description: Invalid user ID.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
         '401': {$ref: '#/components/responses/LegacyAuthFailure'}
         '404':
           description: The path user must match the signed-in account. The error code is connection_history_not_found.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/RequestPolicyError'}
+        '500':
+          description: Failed to retrieve connection history.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
   /subscription/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
     get:
       summary: Read a recurring ride
-      description: The roster is available to the driver and active subscribers. All signed-in callers can see the listing and subscriber count.
+      description: The roster (subscribers) is returned only to the driver and active subscribers. All signed-in callers can see the listing and subscriber count.
       security: [{bearerAuth: []}]
-      parameters:
-        - {name: id, in: path, required: true, schema: {type: integer, minimum: 1}}
       responses:
-        '200': {description: Listing and available slots. The subscribers array is optional.}
-        '404': {description: Subscription unavailable.}
+        '200':
+          description: Listing and available slots. The subscribers array is optional.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data: {$ref: '#/components/schemas/SubscriptionResp'}
+        '400':
+          description: Invalid subscription ID.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '404':
+          description: Subscription unavailable.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+    put:
+      summary: Update a recurring ride subscription you drive
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: {type: string, minLength: 3, maxLength: 100}
+                description: {type: string, maxLength: 500}
+                price: {type: number, nullable: true}
+                departure_time: {type: string, minLength: 5, maxLength: 5, description: Scheduled departure time in HH:MM format.}
+                recurring_days:
+                  type: array
+                  minItems: 1
+                  maxItems: 7
+                  items: {type: string}
+                end_date: {type: string, format: date-time, nullable: true}
+                max_subscribers: {type: integer, minimum: 0}
+                notification_time: {type: integer, minimum: 1, maximum: 1440}
+                status: {type: string, enum: [active, inactive, paused]}
+      responses:
+        '200':
+          description: Subscription updated successfully.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MessageOnlyResponse'}
+        '400':
+          description: Invalid subscription ID, invalid payload, or caller is not the driver.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+    delete:
+      summary: Delete a recurring ride subscription you drive
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Subscription deleted successfully.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MessageOnlyResponse'}
+        '400':
+          description: Invalid subscription ID or caller is not the driver.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
   /places/settings:
     get:
       summary: Get the caller's home and work saved places
@@ -358,16 +499,53 @@ paths:
   /ride/{id}/leave:
     delete:
       summary: Remove your active ride membership
+      description: >
+        Supports optional Idempotency-Key replay for 24 hours on successful leave.
+        Conflicting reuse of an unexpired key returns HTTP 409 idempotency_key_conflict.
       security: [{bearerAuth: []}]
       parameters:
         - {name: id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
         - $ref: '#/components/parameters/RideIdempotencyKey'
       responses:
-        '200': {description: The caller left the ride.}
-        '400': {description: The caller cannot leave this ride or supplied an invalid idempotency key.}
+        '200':
+          description: The caller left the ride.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MessageOnlyResponse'}
+        '400':
+          description: The caller cannot leave this ride or supplied an invalid idempotency key (invalid_idempotency_key).
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/LegacyError'
+                  - $ref: '#/components/schemas/RequestPolicyError'
         '401': {$ref: '#/components/responses/LegacyAuthFailure'}
         '409': {$ref: '#/components/responses/RideIdempotencyConflict'}
-        '503': {description: Idempotency storage is temporarily unavailable. The error code is idempotency_unavailable.}
+        '503':
+          description: Idempotency storage is temporarily unavailable. The error code is idempotency_unavailable.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RequestPolicyError'}
+  /ride/{id}/delete:
+    delete:
+      summary: Delete (cancel) a ride you drive
+      description: Deletes/cancels a ride owned by the caller. Does not use Idempotency-Key.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+      responses:
+        '200':
+          description: Ride deleted successfully.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MessageOnlyResponse'}
+        '400':
+          description: Invalid ride ID, caller is not the driver, or ride cannot be deleted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
   /chat/active:
     get:
       summary: List the caller's active ride chat rooms
@@ -730,6 +908,55 @@ paths:
           description: The user no longer exists.
         '503':
           $ref: '#/components/responses/EmailVerificationUnavailable'
+    delete:
+      summary: Permanently delete the signed-in account
+      description: Re-authenticates with the current password. Sessions are revoked, the email can be reused, and uploaded objects are queued for cleanup. Shared ride and chat history is anonymized.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: {type: string, writeOnly: true}
+      responses:
+        '204': {description: Account deleted. Discard local tokens and account state.}
+        '400': {$ref: '#/components/responses/AccountValidationFailure'}
+        '401': {$ref: '#/components/responses/AuthFailure'}
+        '403':
+          description: Incorrect current password. The error code is invalid_password.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RequestPolicyError'}
+        '503':
+          description: Authentication or account deletion unavailable.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RequestPolicyError'}
+  /me/notification-preferences:
+    get:
+      summary: Read the signed-in account's notification preferences
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/AccountNotificationPreferences'}
+        '401': {$ref: '#/components/responses/AuthFailure'}
+        '503': {description: Authentication or preferences unavailable.}
+    put:
+      summary: Update the signed-in account's notification preferences
+      description: Omit any fields that should retain their current values. Push delivery still respects the global push and quiet-hours settings.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AccountNotificationPreferences'}
+      responses:
+        '200': {$ref: '#/components/responses/AccountNotificationPreferences'}
+        '400': {$ref: '#/components/responses/AccountValidationFailure'}
+        '401': {$ref: '#/components/responses/AuthFailure'}
+        '503': {description: Authentication or preferences unavailable.}
   /auth/profile:
     get:
       summary: Retrieve the authenticated user's profile
@@ -763,10 +990,13 @@ paths:
                   format: email
                 phone:
                   type: string
+                  nullable: true
+                  description: Omit or send null or blank to create an account with a null phone.
                 password:
                   type: string
                   writeOnly: true
                   minLength: 8
+                  description: At least one uppercase letter and one digit, with a maximum of 72 UTF-8 bytes.
                 confirm_password:
                   type: string
                   writeOnly: true
@@ -774,15 +1004,19 @@ paths:
               required:
               - full_name
               - email
-              - phone
               - password
               - confirm_password
       responses:
         '200':
           description: Account created with data.token, data.refresh_token, and data.user.
         '400':
-          description: Invalid signup details or an email already registered, including
-            case variants.
+          description: Invalid request fields return validation_failed. A password that violates the policy returns weak_password.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
         '413':
@@ -808,13 +1042,21 @@ paths:
                   type: string
                   writeOnly: true
                 phone:
-                  type: string
+                  description: Legacy field accepted and ignored.
               required:
               - email
               - password
       responses:
         '200':
           description: Signed in with data.token, data.refresh_token, and data.user.
+        '400':
+          description: Invalid request fields return validation_failed.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '401':
           description: Invalid credentials.
         '403':
@@ -839,7 +1081,13 @@ paths:
         '200':
           description: Generic acknowledgement for an eligible address.
         '400':
-          description: Invalid email.
+          description: Invalid request fields return validation_failed.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
         '429':
@@ -859,13 +1107,19 @@ paths:
               properties:
                 email: {type: string, format: email}
                 code: {type: string, minLength: 6, maxLength: 6}
-                password: {type: string, minLength: 8, maxLength: 72}
+                password: {type: string, minLength: 8, maxLength: 72, description: Include an uppercase letter and a digit. A maximum of 72 UTF-8 bytes also applies.}
                 confirm_password: {type: string, minLength: 8, maxLength: 72}
       responses:
         '200':
           description: Password updated and refresh sessions revoked.
         '400':
-          description: Invalid request or invalid or expired recovery code.
+          description: Returns validation_failed, weak_password, otp_invalid, otp_expired, or otp_locked.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
         '429':
@@ -894,13 +1148,19 @@ paths:
         '200':
           description: Email OTP sent.
         '400':
-          description: The email address is invalid.
+          description: Invalid request fields return validation_failed.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
         '429':
-          description: The authentication request budget or OTP resend limit is exhausted.
+          $ref: '#/components/responses/OTPResendLimited'
         '413':
           $ref: '#/components/responses/BodyTooLarge'
   /auth/verify-email-otp:
@@ -930,7 +1190,13 @@ paths:
         '200':
           description: Email OTP verified.
         '400':
-          description: The email address or code is invalid.
+          description: Returns validation_failed, otp_invalid, otp_expired, or otp_locked.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '403':
@@ -953,17 +1219,25 @@ paths:
               properties:
                 phone:
                   type: string
-              required:
-              - phone
+                  nullable: true
+                  description: Omitted, null, or blank uses the signed-in account’s stored number.
       responses:
         '200':
           description: Phone OTP sent.
+        '400':
+          description: Invalid request fields or a missing usable phone number return validation_failed.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
         '429':
-          description: The authentication request budget or OTP resend limit is exhausted.
+          $ref: '#/components/responses/OTPResendLimited'
         '413':
           $ref: '#/components/responses/BodyTooLarge'
   /auth/verify-otp:
@@ -980,19 +1254,26 @@ paths:
               properties:
                 phone:
                   type: string
+                  nullable: true
+                  description: Omitted, null, or blank uses the signed-in account’s stored number.
                 code:
                   type: string
                   writeOnly: true
                   minLength: 6
                   maxLength: 6
               required:
-              - phone
               - code
       responses:
         '200':
           description: Phone verified.
         '400':
-          description: Invalid, expired, used, or locked OTP.
+          description: Invalid request fields return validation_failed. SMS challenge failures retain their legacy error.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '413':
@@ -1026,7 +1307,13 @@ paths:
         '200':
           description: Profile updated.
         '400':
-          description: Invalid update or a replacement email already registered to another account.
+          description: Invalid request fields return validation_failed. Other failures may use the legacy error.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '403':
@@ -1045,17 +1332,25 @@ paths:
               properties:
                 phone:
                   type: string
-              required:
-              - phone
+                  nullable: true
+                  description: Supply the new number to start a phone change.
       responses:
         '200':
           description: Phone-change OTP sent.
+        '400':
+          description: A valid new number is required to proceed. Returns validation_failed for invalid fields.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
         '429':
-          description: The authentication request budget or OTP resend limit is exhausted.
+          $ref: '#/components/responses/OTPResendLimited'
         '413':
           $ref: '#/components/responses/BodyTooLarge'
   /update/phone/confirm-update:
@@ -1081,7 +1376,13 @@ paths:
         '200':
           description: Phone number updated.
         '400':
-          description: Missing pending change or invalid, expired, used, or locked OTP.
+          description: Invalid request fields return validation_failed. SMS challenge failures retain their legacy error.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '413':
@@ -1122,7 +1423,13 @@ paths:
                         type: string
                         description: Present for a rotating session. Replace the previously stored refresh token atomically.
         '400':
-          description: A JSON refresh token is required.
+          description: Invalid request fields return validation_failed.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '413':
@@ -2205,6 +2512,754 @@ paths:
           type: integer
           format: int64
           minimum: 1
+  /health:
+    get:
+      summary: Legacy health check including database connectivity
+      responses:
+        '200':
+          description: Service and database are healthy.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, database]
+                properties:
+                  status: {type: string, enum: [healthy]}
+                  database: {type: string, enum: [connected]}
+        '503':
+          description: Database ping failed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, database]
+                properties:
+                  status: {type: string, enum: [unhealthy]}
+                  database: {type: string, enum: [disconnected]}
+    head:
+      summary: Legacy health check by status code
+      responses:
+        '200':
+          description: Service and database are healthy.
+        '503':
+          description: Database ping failed.
+  /update/password:
+    put:
+      summary: Change the signed-in user's password
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password, confirm_password]
+              properties:
+                current_password: {type: string, writeOnly: true}
+                new_password: {type: string, writeOnly: true, minLength: 8, description: Include an uppercase letter and a digit. A maximum of 72 UTF-8 bytes also applies.}
+                confirm_password: {type: string, writeOnly: true, minLength: 8}
+      responses:
+        '200':
+          description: Password updated successfully.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MessageOnlyResponse'}
+        '400':
+          description: Returns weak_password for policy failures or validation_failed for invalid fields. An incorrect current password retains its legacy error.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+  /update/location:
+    put:
+      summary: Update the signed-in user's stored coordinates
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [latitude, longitude]
+              properties:
+                latitude: {type: number, minimum: -90, maximum: 90}
+                longitude: {type: number, minimum: -180, maximum: 180}
+      responses:
+        '200':
+          description: Location updated successfully.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MessageOnlyResponse'}
+        '400':
+          description: Invalid coordinates or request fields return validation_failed.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '500':
+          description: Failed to persist location.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+  /rides/search:
+    get:
+      summary: Search rides by text or pickup/drop-off coordinates
+      description: >
+        Supply either text filters (at least one of from or to) or coordinate filters
+        (from_lat, from_lng, to_lat, to_lng, with optional radius in kilometers).
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: from, in: query, schema: {type: string}}
+        - {name: to, in: query, schema: {type: string}}
+        - {name: from_lat, in: query, schema: {type: number, minimum: -90, maximum: 90}}
+        - {name: from_lng, in: query, schema: {type: number, minimum: -180, maximum: 180}}
+        - {name: to_lat, in: query, schema: {type: number, minimum: -90, maximum: 90}}
+        - {name: to_lng, in: query, schema: {type: number, minimum: -180, maximum: 180}}
+        - {name: radius, in: query, description: Search radius in kilometers., schema: {type: number}}
+      responses:
+        '200':
+          description: Matching rides retrieved successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: array
+                    nullable: true
+                    items: {$ref: '#/components/schemas/RideResp'}
+        '400':
+          description: Missing search parameters or invalid coordinates.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '500':
+          description: Failed to search rides.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+  /rides/all:
+    get:
+      summary: List all rides
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: All rides retrieved successfully. Returns an empty array when none exist.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/RideResp'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '500':
+          description: Failed to fetch rides.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+  /rides/active:
+    get:
+      summary: List the caller's currently active (in-progress) rides
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Active rides with elapsed-time progress. Returns an empty array when none are in progress.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/RideProgressResp'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '500':
+          description: Failed to fetch active rides.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+  /chat/rides-with-chats:
+    get:
+      summary: List ride IDs that have chat conversations for the caller
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Ride IDs with chat history for the caller.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: object
+                    required: [ride_ids]
+                    properties:
+                      ride_ids:
+                        type: array
+                        nullable: true
+                        items: {type: integer, format: int64}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '500':
+          description: Failed to get rides with chats.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+  /chat/unread-count:
+    get:
+      summary: Count unread ride chat messages for the caller
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Total unread ride chat messages.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: object
+                    required: [unread_count]
+                    properties:
+                      unread_count: {type: integer, minimum: 0}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '500':
+          description: Failed to get unread count.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+  /subscription/create:
+    post:
+      summary: Create a recurring ride subscription
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - title
+                - car_number
+                - car_model
+                - passenger_count
+                - from_location
+                - to_location
+                - departure_time
+                - recurring_days
+                - start_date
+              properties:
+                title: {type: string, minLength: 3, maxLength: 100}
+                description: {type: string, maxLength: 500}
+                car_number: {type: string, minLength: 1, maxLength: 20}
+                car_model: {type: string, minLength: 1, maxLength: 50}
+                passenger_count: {type: integer, minimum: 1, maximum: 8}
+                price: {type: number, nullable: true}
+                from_location: {type: string, minLength: 3, maxLength: 255}
+                to_location: {type: string, minLength: 3, maxLength: 255}
+                departure_time: {type: string, minLength: 5, maxLength: 5, description: Scheduled departure time in HH:MM format.}
+                recurring_days:
+                  type: array
+                  minItems: 1
+                  maxItems: 7
+                  items: {type: string}
+                start_date: {type: string, format: date-time}
+                end_date: {type: string, format: date-time, nullable: true}
+                max_subscribers: {type: integer, minimum: 0}
+                notification_time: {type: integer, minimum: 1, maximum: 1440}
+      responses:
+        '200':
+          description: Subscription created successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data: {$ref: '#/components/schemas/SubscriptionResp'}
+        '400':
+          description: Invalid subscription details or identical from/to locations.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+  /subscription/{id}/subscribe:
+    post:
+      summary: Subscribe to a recurring ride
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+      responses:
+        '200':
+          description: Successfully subscribed to the ride.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MessageOnlyResponse'}
+        '400':
+          description: Invalid subscription ID, no available slots, already subscribed, or caller is the driver.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+  /subscription/{id}/unsubscribe:
+    delete:
+      summary: Unsubscribe from a recurring ride
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+      responses:
+        '200':
+          description: Successfully unsubscribed from the ride.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MessageOnlyResponse'}
+        '400':
+          description: Invalid subscription ID or caller is not subscribed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+  /subscription/{id}/notifications/toggle:
+    post:
+      summary: Enable or disable notifications for a subscribed recurring ride
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled: {type: boolean}
+      responses:
+        '200':
+          description: Notification preference updated for the subscription.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MessageOnlyResponse'}
+        '400':
+          description: Invalid subscription ID, invalid payload, or caller is not subscribed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+  /subscriptions/my:
+    get:
+      summary: List recurring rides created by the caller
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Caller-created recurring rides.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/SubscriptionResp'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '500':
+          description: Failed to fetch user subscriptions.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+  /subscriptions/subscribed:
+    get:
+      summary: List recurring rides the caller is subscribed to
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Recurring rides the caller has joined.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/SubscriptionResp'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '500':
+          description: Failed to fetch subscribed rides.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+  /subscriptions/search:
+    get:
+      summary: Search recurring rides by route, departure time, or weekday
+      description: At least one of from, to, departure_time, or weekday must be supplied.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: from, in: query, schema: {type: string}}
+        - {name: to, in: query, schema: {type: string}}
+        - {name: departure_time, in: query, schema: {type: string, description: HH:MM departure time filter.}}
+        - {name: weekday, in: query, schema: {type: string, description: Weekday name filter.}}
+      responses:
+        '200':
+          description: Matching recurring rides.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/SubscriptionResp'}
+        '400':
+          description: At least one search parameter is required.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '500':
+          description: Failed to search subscriptions.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+  /subscriptions/nearby:
+    get:
+      summary: List nearby recurring rides matching pickup and drop-off coordinates
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: from_lat, in: query, schema: {type: number, minimum: -90, maximum: 90}}
+        - {name: from_lng, in: query, schema: {type: number, minimum: -180, maximum: 180}}
+        - {name: to_lat, in: query, schema: {type: number, minimum: -90, maximum: 90}}
+        - {name: to_lng, in: query, schema: {type: number, minimum: -180, maximum: 180}}
+        - {name: radius, in: query, description: Radius in kilometers., schema: {type: number, default: 10}}
+        - {name: max_route_deviation_km, in: query, schema: {type: number}}
+        - {name: departure_time, in: query, schema: {type: string}}
+        - {name: weekday, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: Nearby recurring rides retrieved successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/SubscriptionResp'}
+        '400':
+          description: Invalid coordinates.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '500':
+          description: Failed to fetch nearby subscriptions.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+  /subscriptions/all:
+    get:
+      summary: List all recurring rides
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: All recurring rides retrieved successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/SubscriptionResp'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '500':
+          description: Failed to fetch subscriptions.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+  /subscriptions/stats:
+    get:
+      summary: Retrieve aggregate recurring ride statistics
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Subscription statistics retrieved successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data: {$ref: '#/components/schemas/SubscriptionStatsResp'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '500':
+          description: Failed to fetch subscription stats.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+  /admin/notifications/send-daily:
+    post:
+      summary: Trigger daily recurring ride reminder notifications
+      description: Registered on the authenticated group without an admin-ID allowlist check.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Daily notifications sent successfully.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MessageOnlyResponse'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '500':
+          description: Failed to send daily notifications.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+  /push/preferences:
+    get:
+      summary: Retrieve the caller's push notification preferences
+      description: Available when the server initializes FCM. See x-missing-routes for /me/notification-preferences planned in T24.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Notification preferences retrieved successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data: {$ref: '#/components/schemas/NotificationPreference'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '500':
+          description: Failed to retrieve notification preferences.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+    put:
+      summary: Update the caller's push notification preferences
+      description: Available when the server initializes FCM. See x-missing-routes for /me/notification-preferences planned in T24.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NotificationPreference'}
+      responses:
+        '200':
+          description: Notification preferences updated successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data: {$ref: '#/components/schemas/NotificationPreference'}
+        '400':
+          description: Invalid preferences payload.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '500':
+          description: Failed to update notification preferences.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+  /push/test:
+    post:
+      summary: Construct a test push notification payload
+      description: Available when the server initializes FCM. Echoes a test notification payload for the signed-in caller.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, message]
+              properties:
+                title: {type: string, minLength: 1}
+                message: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: Test notification payload returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: object
+                    required: [id, user_id, type, title, message, data]
+                    properties:
+                      id: {type: integer}
+                      user_id: {type: integer}
+                      type: {type: string, enum: [test]}
+                      title: {type: string}
+                      message: {type: string}
+                      data: {type: string, format: byte}
+        '400':
+          description: Missing title or message.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+  /push/stats:
+    get:
+      summary: Retrieve aggregate push notification statistics
+      description: Available when the server initializes FCM.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Push notification statistics retrieved successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: object
+                    required: [total_tokens, active_tokens, total_sent, total_failed, success_rate]
+                    properties:
+                      total_tokens: {type: integer}
+                      active_tokens: {type: integer}
+                      total_sent: {type: integer}
+                      total_failed: {type: integer}
+                      success_rate: {type: number}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '500':
+          description: Failed to retrieve push notification stats.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+  /users/online:
+    get:
+      summary: List user IDs currently connected to the in-memory WebSocket hub
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Online user IDs retrieved successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: object
+                    required: [online_users, count]
+                    properties:
+                      online_users:
+                        type: array
+                        items: {type: integer}
+                      count: {type: integer}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+  /ws/online-db:
+    get:
+      summary: List active WebSocket connections recorded in the database
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Active database connection records.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: object
+                    required: [connections, count]
+                    properties:
+                      connections:
+                        type: array
+                        items: {$ref: '#/components/schemas/UserConnection'}
+                      count: {type: integer}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '500':
+          description: Failed to retrieve online users from database.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+  /ws/stats:
+    get:
+      summary: Retrieve aggregate WebSocket connection statistics
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Connection statistics retrieved successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: object
+                    required: [total_connections, active_connections, average_duration]
+                    properties:
+                      total_connections: {type: integer}
+                      active_connections: {type: integer}
+                      average_duration: {type: number}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '500':
+          description: Failed to retrieve connection statistics.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
+  /ws/cleanup:
+    post:
+      summary: Mark stale WebSocket connection rows inactive
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Stale connections cleaned up successfully.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MessageOnlyResponse'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '500':
+          description: Failed to cleanup stale connections.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LegacyError'}
 components:
   requestBodies:
     SavedPlaceInput:
@@ -2233,6 +3288,24 @@ components:
       description: Send 1 when the client can persist a new refresh token. Rotation remains enabled for that session.
       schema: {type: string, enum: ['1']}
   responses:
+    AccountValidationFailure:
+      description: Invalid request fields. The error code is validation_failed.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/AuthInputError'}
+    AccountNotificationPreferences:
+      description: Effective preferences for the signed-in account.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [message, data]
+            properties:
+              message: {type: string}
+              data:
+                allOf:
+                  - $ref: '#/components/schemas/AccountNotificationPreferences'
+                  - required: [ride_activity, chat_messages, ride_reminders, reminder_lead_minutes]
     PlaceSettings:
       description: Home and work places resolved from the caller's current saved places.
       content:
@@ -2407,6 +3480,21 @@ components:
             $ref: '#/components/schemas/RequestPolicyError'
           example:
             error: {code: body_too_large, message: Request body exceeds 1 MiB}
+    OTPResendLimited:
+      description: The authentication request budget or OTP resend limit is exhausted.
+      headers:
+        Retry-After:
+          description: Seconds until the caller can retry.
+          schema: {type: integer, minimum: 1}
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: '#/components/schemas/LegacyError'
+              - $ref: '#/components/schemas/RequestPolicyError'
+          example:
+            error: Please wait before requesting another OTP
+            code: otp_rate_limited
     AuthRateLimited:
       description: HTTP 429. The client IP exhausted its shared authentication request budget.
       headers:
@@ -2447,6 +3535,13 @@ components:
         to the refresh endpoint. Rotating sessions issue 15-minute access tokens.
         Existing non-rotating sessions keep the 24-hour access-token lifetime.
   schemas:
+    AccountNotificationPreferences:
+      type: object
+      properties:
+        ride_activity: {type: boolean, default: true}
+        chat_messages: {type: boolean, default: true}
+        ride_reminders: {type: boolean, default: true}
+        reminder_lead_minutes: {type: integer, enum: [10, 15, 30, 60], default: 30}
     ChatMessage:
       type: object
       required: [id, ride_id, sender_id, message, created_at, is_mine, is_read, sender]
@@ -2518,3 +3613,238 @@ components:
         status:
           type: string
           enum: [ok, ready]
+    AuthInputError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: {type: string, enum: [validation_failed, weak_password, otp_invalid, otp_expired, otp_locked]}
+            message: {type: string}
+            fields:
+              type: object
+              description: Public JSON field names and reasons on validation_failed responses.
+              additionalProperties: {type: string}
+    LegacyError:
+      type: object
+      required: [error]
+      properties:
+        error: {type: string}
+        code: {type: string}
+    MessageOnlyResponse:
+      type: object
+      required: [message]
+      properties:
+        message: {type: string}
+    User:
+      type: object
+      required: [id, full_name, email, phone_verified, created_at, updated_at, avatar_url]
+      properties:
+        id: {type: integer, format: int64}
+        full_name: {type: string}
+        email: {type: string, format: email}
+        phone: {type: string, nullable: true}
+        phone_verified: {type: boolean}
+        latitude: {type: number, nullable: true}
+        longitude: {type: number, nullable: true}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        avatar_url: {$ref: '#/components/schemas/AvatarURL'}
+    Ride:
+      type: object
+      required:
+        - id
+        - user_id
+        - car_number
+        - car_model
+        - passenger_count
+        - from_location
+        - to_location
+        - from_latitude
+        - from_longitude
+        - to_latitude
+        - to_longitude
+        - departure_time
+        - status
+        - created_at
+        - updated_at
+        - pickup
+        - destination
+      properties:
+        id: {type: integer, format: int64}
+        user_id: {type: integer, format: int64}
+        car_number: {type: string}
+        car_model: {type: string}
+        passenger_count: {type: integer, minimum: 1, maximum: 8}
+        price: {type: number, nullable: true}
+        from_location: {type: string}
+        to_location: {type: string}
+        from_latitude: {type: number}
+        from_longitude: {type: number}
+        to_latitude: {type: number}
+        to_longitude: {type: number}
+        departure_time: {type: string, format: date-time}
+        status: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        started_at: {type: string, format: date-time, nullable: true}
+        completed_at: {type: string, format: date-time, nullable: true}
+        estimated_duration: {type: integer}
+        pickup: {$ref: '#/components/schemas/PlacePoint'}
+        destination: {$ref: '#/components/schemas/PlacePoint'}
+    RideResp:
+      type: object
+      required: [ride, driver, available_seats, has_passengers]
+      properties:
+        ride: {$ref: '#/components/schemas/Ride'}
+        driver: {$ref: '#/components/schemas/User'}
+        joined_users:
+          type: array
+          items: {$ref: '#/components/schemas/User'}
+        available_seats: {type: integer}
+        has_passengers: {type: boolean}
+        match_score: {type: number}
+        pickup_distance_km: {type: number}
+        dropoff_distance_km: {type: number}
+        my_role: {type: string, enum: [driver, passenger]}
+        my_status: {type: string}
+        heading_deg: {type: number, minimum: 0, maximum: 360, exclusiveMaximum: true}
+        distance_m: {type: integer, minimum: 0}
+        is_live: {type: boolean}
+    RideProgressResp:
+      type: object
+      required: [ride_id, status, estimated_duration, remaining_time, progress_percent]
+      properties:
+        ride_id: {type: integer, format: int64}
+        status: {type: string}
+        started_at: {type: string, format: date-time, nullable: true}
+        estimated_duration: {type: integer}
+        remaining_time: {type: integer}
+        progress_percent: {type: number}
+        current_location:
+          type: object
+          properties:
+            latitude: {type: number}
+            longitude: {type: number}
+    RideSubscription:
+      type: object
+      required:
+        - id
+        - user_id
+        - title
+        - car_number
+        - car_model
+        - passenger_count
+        - from_location
+        - to_location
+        - from_latitude
+        - from_longitude
+        - to_latitude
+        - to_longitude
+        - departure_time
+        - recurring_days
+        - start_date
+        - status
+        - max_subscribers
+        - notification_time
+        - created_at
+        - updated_at
+      properties:
+        id: {type: integer, format: int64}
+        user_id: {type: integer, format: int64}
+        title: {type: string}
+        description: {type: string}
+        car_number: {type: string}
+        car_model: {type: string}
+        passenger_count: {type: integer, minimum: 1, maximum: 8}
+        price: {type: number, nullable: true}
+        from_location: {type: string}
+        to_location: {type: string}
+        from_latitude: {type: number}
+        from_longitude: {type: number}
+        to_latitude: {type: number}
+        to_longitude: {type: number}
+        departure_time: {type: string, description: HH:MM departure time.}
+        recurring_days:
+          type: array
+          items: {type: string}
+        start_date: {type: string, format: date-time}
+        end_date: {type: string, format: date-time, nullable: true}
+        status: {type: string, enum: [active, inactive, paused]}
+        max_subscribers: {type: integer}
+        notification_time: {type: integer}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    SubscriptionResp:
+      type: object
+      required: [subscription, driver, available_slots, subscriber_count]
+      properties:
+        subscription: {$ref: '#/components/schemas/RideSubscription'}
+        driver: {$ref: '#/components/schemas/User'}
+        subscribers:
+          type: array
+          description: Present only when the caller is the driver or an active subscriber.
+          items: {$ref: '#/components/schemas/User'}
+        available_slots: {type: integer}
+        subscriber_count: {type: integer}
+        next_ride_dates:
+          type: array
+          items: {type: string, format: date-time}
+        is_subscribed: {type: boolean}
+        match_score: {type: number}
+        pickup_distance_km: {type: number}
+        dropoff_distance_km: {type: number}
+    SubscriptionStatsResp:
+      type: object
+      required: [total_subscriptions, active_subscriptions, total_subscribers, todays_rides]
+      properties:
+        total_subscriptions: {type: integer}
+        active_subscriptions: {type: integer}
+        total_subscribers: {type: integer}
+        todays_rides: {type: integer}
+    NotificationPreference:
+      type: object
+      properties:
+        id: {type: integer, format: int64, readOnly: true}
+        user_id: {type: integer, format: int64, readOnly: true}
+        push_enabled: {type: boolean}
+        ride_join_enabled: {type: boolean}
+        ride_leave_enabled: {type: boolean}
+        ride_delete_enabled: {type: boolean}
+        ride_start_enabled: {type: boolean}
+        ride_complete_enabled: {type: boolean}
+        chat_message_enabled: {type: boolean}
+        subscription_join_enabled: {type: boolean}
+        subscription_leave_enabled: {type: boolean}
+        subscription_reminder_enabled: {type: boolean}
+        reminder_lead_minutes: {type: integer, enum: [10, 15, 30, 60], readOnly: true}
+        quiet_hours_enabled: {type: boolean}
+        quiet_hours_start: {type: string, maxLength: 5, description: HH:MM format.}
+        quiet_hours_end: {type: string, maxLength: 5, description: HH:MM format.}
+        created_at: {type: string, format: date-time, readOnly: true}
+        updated_at: {type: string, format: date-time, readOnly: true}
+    UserConnection:
+      type: object
+      required: [id, user_id, ip, connected_at, last_pong, is_active, created_at, updated_at]
+      properties:
+        id: {type: integer, format: int64}
+        user_id: {type: integer}
+        ip: {type: string}
+        connected_at: {type: string, format: date-time}
+        last_pong: {type: string, format: date-time}
+        is_active: {type: boolean}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    ConnectionLog:
+      type: object
+      required: [id, user_id, ip, connected_at, created_at]
+      properties:
+        id: {type: integer, format: int64}
+        user_id: {type: integer}
+        ip: {type: string}
+        connected_at: {type: string, format: date-time}
+        disconnected_at: {type: string, format: date-time, nullable: true}
+        duration: {type: integer, format: int64, nullable: true}
+        created_at: {type: string, format: date-time}

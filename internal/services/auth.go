@@ -1,8 +1,10 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"mride-backend/internal/models"
 	"mride-backend/internal/utils"
@@ -12,13 +14,20 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-var errEmailAlreadyRegistered = errors.New("email already registered")
+var (
+	ErrEmailAlreadyRegistered = errors.New("email already registered")
+	ErrPhoneAlreadyRegistered = errors.New("phone number already registered")
+)
 
 func emailWriteError(err error) error {
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" &&
-		(pgErr.ConstraintName == "users_normalized_email_uidx" || pgErr.ConstraintName == "idx_users_email") {
-		return errEmailAlreadyRegistered
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		switch pgErr.ConstraintName {
+		case "users_normalized_email_uidx", "idx_users_email":
+			return ErrEmailAlreadyRegistered
+		case "idx_users_phone", "users_phone_key":
+			return ErrPhoneAlreadyRegistered
+		}
 	}
 	return err
 }
@@ -50,14 +59,19 @@ func (a *AuthSvc) SignUp(req models.SignUpReq) (*models.AuthResp, error) {
 		return nil, err
 	}
 	if count > 0 {
-		return nil, errEmailAlreadyRegistered
+		return nil, ErrEmailAlreadyRegistered
 	}
 
-	if err := a.db.Model(&models.User{}).Where("phone = ?", req.Phone).Count(&count).Error; err != nil {
-		return nil, err
-	}
-	if count > 0 {
-		return nil, fmt.Errorf("phone number already registered")
+	var phone *string
+	if supplied := strings.TrimSpace(req.Phone); supplied != "" {
+		exists, err := a.PhoneExists(supplied)
+		if err != nil {
+			return nil, err
+		}
+		if exists {
+			return nil, ErrPhoneAlreadyRegistered
+		}
+		phone = &supplied
 	}
 
 	pwdHash, err := utils.HashPwd(req.Password)
@@ -69,7 +83,7 @@ func (a *AuthSvc) SignUp(req models.SignUpReq) (*models.AuthResp, error) {
 		FullName:     req.FullName,
 		Email:        req.Email,
 		PasswordHash: pwdHash,
-		Phone:        &req.Phone,
+		Phone:        phone,
 	}
 
 	var response *models.AuthResp
@@ -86,7 +100,7 @@ func (a *AuthSvc) SignUp(req models.SignUpReq) (*models.AuthResp, error) {
 
 func (a *AuthSvc) SignIn(req models.SignInReq) (*models.AuthResp, error) {
 	var user models.User
-	if err := a.db.Where("email = ?", req.Email).First(&user).Error; err != nil {
+	if err := a.db.Where("email = ? AND account_deleted_at IS NULL", req.Email).First(&user).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, fmt.Errorf("invalid credentials")
 		}
@@ -113,9 +127,14 @@ func (a *AuthSvc) SignIn(req models.SignInReq) (*models.AuthResp, error) {
 	return response, err
 }
 
+func (a *AuthSvc) RequireActiveAccount(ctx context.Context, userID uint) error {
+	var user models.User
+	return a.db.WithContext(ctx).Select("id").Where("account_deleted_at IS NULL").Take(&user, userID).Error
+}
+
 func (a *AuthSvc) GetUserByID(id int) (*models.User, error) {
 	var user models.User
-	if err := a.db.Where("id = ?", id).First(&user).Error; err != nil {
+	if err := a.db.Where("id = ? AND account_deleted_at IS NULL", id).First(&user).Error; err != nil {
 		return nil, err
 	}
 	return &user, nil
@@ -123,7 +142,7 @@ func (a *AuthSvc) GetUserByID(id int) (*models.User, error) {
 
 func (a *AuthSvc) GetUserProfile(id int) (*models.UserProfile, error) {
 	var profile models.UserProfile
-	if err := a.db.Model(&models.User{}).Select("*").Where("id = ?", id).Take(&profile).Error; err != nil {
+	if err := a.db.Model(&models.User{}).Select("*").Where("id = ? AND account_deleted_at IS NULL", id).Take(&profile).Error; err != nil {
 		return nil, err
 	}
 	return &profile, nil
@@ -139,7 +158,7 @@ func (a *AuthSvc) UpdateProfile(userID int, req models.UpdateProfileReq) error {
 			return err
 		}
 		if count > 0 {
-			return errEmailAlreadyRegistered
+			return ErrEmailAlreadyRegistered
 		}
 	}
 

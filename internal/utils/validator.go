@@ -5,6 +5,8 @@ import (
 	"net/mail"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 var (
@@ -79,5 +81,6 @@ func ValidPhone(phone string) bool {
 }
 
 func ValidPwd(pwd string) bool {
-	return len(pwd) >= 8
+	return len(pwd) <= 72 && utf8.RuneCountInString(pwd) >= 8 &&
+		strings.ContainsFunc(pwd, unicode.IsUpper) && strings.ContainsFunc(pwd, unicode.IsDigit)
 }

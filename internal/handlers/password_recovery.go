@@ -23,8 +23,7 @@ func RegisterPasswordRecovery(router *gin.Engine, auth *services.AuthSvc, otp pa
 		var req struct {
 			Email string `json:"email" binding:"required"`
 		}
-		if c.ShouldBindJSON(&req) != nil {
-			utils.ErrJSON(c, http.StatusBadRequest, "A valid email is required")
+		if !bindAuthJSON(c, &req) {
 			return
 		}
 		if !allowEmail(c, policy, req.Email) {
@@ -50,16 +49,19 @@ func RegisterPasswordRecovery(router *gin.Engine, auth *services.AuthSvc, otp pa
 			Password string `json:"password" binding:"required"`
 			Confirm  string `json:"confirm_password" binding:"required"`
 		}
-		if c.ShouldBindJSON(&req) != nil || !utils.ValidPwd(req.Password) || len(req.Password) > 72 || req.Password != req.Confirm {
-			utils.ErrJSON(c, http.StatusBadRequest, "Provide an email, a recovery code, and matching passwords of 8 to 72 bytes")
+		if !bindAuthJSON(c, &req) || !validateNewPassword(c, req.Password, req.Confirm) {
 			return
 		}
 		if !allowEmail(c, policy, req.Email) {
 			return
 		}
 		user, err := auth.FindUserByEmail(req.Email)
-		if err != nil || otp.ResetPassword(int(user.ID), user.Email, req.Code, req.Password) != nil {
-			utils.ErrJSON(c, http.StatusBadRequest, "Invalid or expired recovery code")
+		if err != nil {
+			writeEmailOTPError(c, err)
+			return
+		}
+		if err := otp.ResetPassword(int(user.ID), user.Email, req.Code, req.Password); err != nil {
+			writeEmailOTPError(c, err)
 			return
 		}
 		utils.SuccJSON(c, "Password updated successfully", nil)

@@ -72,6 +72,7 @@ type NotificationPreference struct {
 	SubscriptionJoinEnabled     bool      `gorm:"default:true" json:"subscription_join_enabled"`
 	SubscriptionLeaveEnabled    bool      `gorm:"default:true" json:"subscription_leave_enabled"`
 	SubscriptionReminderEnabled bool      `gorm:"default:true" json:"subscription_reminder_enabled"`
+	ReminderLeadMinutes         int       `gorm:"default:30" json:"reminder_lead_minutes"`
 	QuietHoursEnabled           bool      `gorm:"default:false" json:"quiet_hours_enabled"`
 	QuietHoursStart             string    `gorm:"size:5" json:"quiet_hours_start"`
 	QuietHoursEnd               string    `gorm:"size:5" json:"quiet_hours_end"`
@@ -326,13 +327,13 @@ func (p *PushNotificationSvc) ShouldSendPushNotification(userID uint, notificati
 		return pref.RideJoinEnabled
 	case models.NotificationTypeRideLeave:
 		return pref.RideLeaveEnabled
-	case models.NotificationTypeRideDelete:
+	case models.NotificationTypeRideDelete, "subscription_deleted":
 		return pref.RideDeleteEnabled
 	case models.NotificationTypeRideStarted:
 		return pref.RideStartEnabled
 	case models.NotificationTypeRideCompleted:
 		return pref.RideCompleteEnabled
-	case "chat_message":
+	case "chat_message", "subscription_chat_message":
 		return pref.ChatMessageEnabled
 	case "subscription_join":
 		return pref.SubscriptionJoinEnabled
@@ -365,37 +366,34 @@ func (p *PushNotificationSvc) UpdateNotificationPreferences(userID uint, prefs *
 
 	if err == gorm.ErrRecordNotFound {
 		prefs.UserID = userID
-		return p.db.Create(prefs).Error
+		return p.db.Omit("ReminderLeadMinutes").Create(prefs).Error
 	} else if err != nil {
 		return err
 	}
 
-	return p.db.Model(&existing).Updates(prefs).Error
+	return p.db.Model(&existing).Omit("ReminderLeadMinutes").Updates(prefs).Error
 }
 
 func (p *PushNotificationSvc) GetNotificationPreferences(userID uint) (*NotificationPreference, error) {
+	prefs, err := notificationPreferences(p.db, userID)
+	return &prefs, err
+}
+
+func notificationPreferences(db *gorm.DB, userID uint) (NotificationPreference, error) {
 	var prefs NotificationPreference
-	err := p.db.Where("user_id = ?", userID).First(&prefs).Error
-
-	if err == gorm.ErrRecordNotFound {
-
-		return &NotificationPreference{
-			UserID:                      userID,
-			PushEnabled:                 true,
-			RideJoinEnabled:             true,
-			RideLeaveEnabled:            true,
-			RideDeleteEnabled:           true,
-			RideStartEnabled:            true,
-			RideCompleteEnabled:         true,
-			ChatMessageEnabled:          true,
-			SubscriptionJoinEnabled:     true,
-			SubscriptionLeaveEnabled:    true,
-			SubscriptionReminderEnabled: true,
-			QuietHoursEnabled:           false,
+	err := db.Where("user_id = ?", userID).First(&prefs).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return NotificationPreference{
+			UserID: userID, PushEnabled: true, RideJoinEnabled: true, RideLeaveEnabled: true,
+			RideDeleteEnabled: true, RideStartEnabled: true, RideCompleteEnabled: true,
+			ChatMessageEnabled: true, SubscriptionJoinEnabled: true, SubscriptionLeaveEnabled: true,
+			SubscriptionReminderEnabled: true, ReminderLeadMinutes: 30,
 		}, nil
 	}
-
-	return &prefs, err
+	if prefs.ReminderLeadMinutes == 0 {
+		prefs.ReminderLeadMinutes = 30
+	}
+	return prefs, err
 }
 
 func (p *PushNotificationSvc) SendBulkNotification(userIDs []uint, title, message string, data map[string]interface{}) error {

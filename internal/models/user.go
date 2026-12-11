@@ -5,21 +5,22 @@ import (
 )
 
 type User struct {
-	ID                 uint      `gorm:"primaryKey" json:"id"`
-	FullName           string    `gorm:"not null" json:"full_name"`
-	Email              string    `gorm:"uniqueIndex;not null" json:"email"`
-	PasswordHash       string    `gorm:"not null" json:"-"`
-	Phone              *string   `gorm:"uniqueIndex" json:"phone"`
-	PhoneVerified      bool      `gorm:"default:false" json:"phone_verified"`
-	Latitude           *float64  `json:"latitude"`
-	Longitude          *float64  `json:"longitude"`
-	RefreshToken       string    `gorm:"type:text" json:"-"`
-	RefreshTokenExpiry time.Time `json:"-"`
-	CreatedAt          time.Time `json:"created_at"`
-	UpdatedAt          time.Time `json:"updated_at"`
-	AvatarKey          *string   `gorm:"->;-:migration" json:"-"`
-	AvatarSource       string    `gorm:"->;-:migration" json:"-"`
-	AvatarURL          *string   `gorm:"-" json:"avatar_url"`
+	ID                 uint       `gorm:"primaryKey" json:"id"`
+	FullName           string     `gorm:"not null" json:"full_name"`
+	Email              string     `gorm:"uniqueIndex;not null" json:"email"`
+	PasswordHash       string     `gorm:"not null" json:"-"`
+	Phone              *string    `gorm:"uniqueIndex" json:"phone"`
+	PhoneVerified      bool       `gorm:"default:false" json:"phone_verified"`
+	Latitude           *float64   `json:"latitude"`
+	Longitude          *float64   `json:"longitude"`
+	RefreshToken       string     `gorm:"type:text" json:"-"`
+	RefreshTokenExpiry time.Time  `json:"-"`
+	AccountDeletedAt   *time.Time `json:"-"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
+	AvatarKey          *string    `gorm:"->;-:migration" json:"-"`
+	AvatarSource       string     `gorm:"->;-:migration" json:"-"`
+	AvatarURL          *string    `gorm:"-" json:"avatar_url"`
 }
 
 // UserProfile provides the writable avatar metadata used by publication.
@@ -40,7 +41,7 @@ type UpdatePasswordReq struct {
 	ConfirmPassword string `json:"confirm_password" binding:"required"`
 }
 type UpdatePhoneReq struct {
-	Phone string `json:"phone" binding:"required"`
+	Phone string `json:"phone"`
 }
 type ConfirmPhoneUpdateReq struct {
 	OTP string `json:"otp" binding:"required"`
@@ -58,22 +59,21 @@ type PendingPhoneUpdate struct {
 type SignUpReq struct {
 	FullName        string `json:"full_name" binding:"required,min=2,max=100"`
 	Email           string `json:"email" binding:"required"`
-	Password        string `json:"password" binding:"required,min=8"`
+	Password        string `json:"password" binding:"required"`
 	ConfirmPassword string `json:"confirm_password" binding:"required"`
-	Phone           string `json:"phone" binding:"required"`
+	Phone           string `json:"phone"`
 	RotateRefresh   bool   `json:"-"`
 }
 type SignInReq struct {
 	Email         string `json:"email" binding:"required"`
 	Password      string `json:"password" binding:"required"`
-	Phone         string `json:"phone" binding:"required"`
 	RotateRefresh bool   `json:"-"`
 }
 type PhoneVerifyReq struct {
-	Phone string `json:"phone" binding:"required"`
+	Phone string `json:"phone"`
 }
 type OTPVerifyReq struct {
-	Phone string `json:"phone" binding:"required"`
+	Phone string `json:"phone"`
 	Code  string `json:"code" binding:"required,len=6"`
 }
 type AuthResp struct {

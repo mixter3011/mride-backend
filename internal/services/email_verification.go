@@ -40,7 +40,7 @@ func hasEmailVerification(db *gorm.DB, userID int, cutoff time.Time) (bool, erro
 
 func (a *AuthSvc) FindUserByEmail(email string) (models.User, error) {
 	var user models.User
-	err := a.db.Select("id", "email").Where("email = ?", email).Take(&user).Error
+	err := a.db.Select("id", "email").Where("email = ? AND account_deleted_at IS NULL", email).Take(&user).Error
 	return user, err
 }
 
@@ -56,7 +56,7 @@ func (o *OTPSvc) ResetPassword(userID int, email, code, password string) error {
 			return result.Error
 		}
 		if result.RowsAffected != 1 {
-			return errInvalidOTP
+			return ErrOTPInvalid
 		}
 		if err := tx.Model(&models.AuthRefreshFamily{}).Where("user_id = ? AND revoked_at IS NULL", userID).
 			Update("revoked_at", now).Error; err != nil {

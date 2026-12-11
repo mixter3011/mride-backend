@@ -68,7 +68,7 @@ func (a *AuthSvc) Refresh(ctx context.Context, token string, rotating bool) (*mo
 	var reused bool
 	err = a.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var user models.User
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, claims.UserID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("account_deleted_at IS NULL").First(&user, claims.UserID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrTokenInvalid
 			}
