@@ -3,6 +3,9 @@ package handlers
 import (
 	"errors"
 	"net/http"
+	"strconv"
+	"strings"
+	"time"
 
 	"mride-backend/internal/models"
 	"mride-backend/internal/services"
@@ -28,13 +31,7 @@ func NewOTPHandler(otpSvc services.OTPService, authSvc *services.AuthSvc, emailP
 
 func (h *OTPHandler) SendOTP(c *gin.Context) {
 	var req models.PhoneVerifyReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	if !utils.ValidPhone(req.Phone) {
-		utils.ErrJSON(c, http.StatusBadRequest, "Invalid phone format")
+	if !bindAuthJSON(c, &req) {
 		return
 	}
 
@@ -47,13 +44,18 @@ func (h *OTPHandler) SendOTP(c *gin.Context) {
 		return
 	}
 
+	req.Phone, exists = otpPhone(c, h.authSvc, userID.(int), req.Phone)
+	if !exists {
+		return
+	}
+
 	phoneExists, err := h.authSvc.PhoneExistsForOtherUser(userID.(int), req.Phone)
 	if err != nil {
 		utils.ErrJSON(c, http.StatusInternalServerError, "Database error")
 		return
 	}
 	if phoneExists {
-		utils.ErrJSON(c, http.StatusBadRequest, "Phone number already registered")
+		authValidationField(c, "phone", "This phone number is already registered.")
 		return
 	}
 
@@ -77,8 +79,7 @@ func (h *OTPHandler) SendOTP(c *gin.Context) {
 
 func (h *OTPHandler) SendEmailOTP(c *gin.Context) {
 	var req models.EmailVerifyReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
+	if !bindAuthJSON(c, &req) {
 		return
 	}
 
@@ -107,8 +108,7 @@ func (h *OTPHandler) SendEmailOTP(c *gin.Context) {
 
 func (h *OTPHandler) VerifyOTP(c *gin.Context) {
 	var req models.OTPVerifyReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
+	if !bindAuthJSON(c, &req) {
 		return
 	}
 
@@ -118,6 +118,10 @@ func (h *OTPHandler) VerifyOTP(c *gin.Context) {
 		return
 	}
 
+	req.Phone, exists = otpPhone(c, h.authSvc, userID.(int), req.Phone)
+	if !exists {
+		return
+	}
 	if err := h.otpSvc.VerifyChallenge(userID.(int), services.OTPPhone, req.Phone, req.Code); err != nil {
 		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
 		return
@@ -133,8 +137,7 @@ func (h *OTPHandler) VerifyOTP(c *gin.Context) {
 
 func (h *OTPHandler) VerifyEmailOTP(c *gin.Context) {
 	var req models.EmailOTPVerifyReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
+	if !bindAuthJSON(c, &req) {
 		return
 	}
 
@@ -148,15 +151,51 @@ func (h *OTPHandler) VerifyEmailOTP(c *gin.Context) {
 	}
 
 	if err := h.otpSvc.VerifyChallenge(userID.(int), services.OTPEmail, req.Email, req.Code); err != nil {
-		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
+		writeEmailOTPError(c, err)
 		return
 	}
 
 	utils.SuccJSON(c, "Email OTP verified successfully", nil)
 }
 
+func otpPhone(c *gin.Context, auth *services.AuthSvc, userID int, supplied string) (string, bool) {
+	phone := strings.TrimSpace(supplied)
+	if phone == "" {
+		user, err := auth.GetUserByID(userID)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			utils.ErrJSON(c, http.StatusInternalServerError, "Could not look up phone number")
+			return "", false
+		}
+		if err == nil && user.Phone != nil {
+			phone = *user.Phone
+		}
+	}
+	if !utils.ValidPhone(phone) {
+		authValidationField(c, "phone", "Enter a valid phone number.")
+		return "", false
+	}
+	return phone, true
+}
+
+func writeEmailOTPError(c *gin.Context, err error) {
+	code, message := "otp_invalid", "The verification code is invalid."
+	switch {
+	case errors.Is(err, services.ErrOTPExpired):
+		code, message = "otp_expired", "The verification code has expired. Request a new code."
+	case errors.Is(err, services.ErrOTPLocked):
+		code, message = "otp_locked", "Too many attempts. Request a new code."
+	}
+	c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": code, "message": message}})
+}
+
 func writeOTPRequestError(c *gin.Context, err error) {
 	if errors.Is(err, services.ErrOTPRateLimited) {
+		delay := time.Minute
+		var resend *services.OTPResendError
+		if errors.As(err, &resend) {
+			delay = resend.RetryAfter
+		}
+		c.Header("Retry-After", strconv.FormatInt(max(1, int64((delay+time.Second-1)/time.Second)), 10))
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": services.ErrOTPRateLimited.Error(), "code": "otp_rate_limited"})
 		return
 	}
@@ -181,7 +220,7 @@ func allowEmail(c *gin.Context, policy utils.EmailPolicy, email string) bool {
 	case nil:
 		return true
 	case utils.ErrInvalidEmail:
-		utils.ErrJSON(c, http.StatusBadRequest, "Invalid email format")
+		authValidationField(c, "email", "Enter a valid email address.")
 	default:
 		c.JSON(http.StatusForbidden, gin.H{"error": "Email domain is not allowed", "code": "email_domain_not_allowed"})
 	}

@@ -40,7 +40,7 @@ type UpdatePasswordReq struct {
 	ConfirmPassword string `json:"confirm_password" binding:"required"`
 }
 type UpdatePhoneReq struct {
-	Phone string `json:"phone" binding:"required"`
+	Phone string `json:"phone"`
 }
 type ConfirmPhoneUpdateReq struct {
 	OTP string `json:"otp" binding:"required"`
@@ -58,22 +58,21 @@ type PendingPhoneUpdate struct {
 type SignUpReq struct {
 	FullName        string `json:"full_name" binding:"required,min=2,max=100"`
 	Email           string `json:"email" binding:"required"`
-	Password        string `json:"password" binding:"required,min=8"`
+	Password        string `json:"password" binding:"required"`
 	ConfirmPassword string `json:"confirm_password" binding:"required"`
-	Phone           string `json:"phone" binding:"required"`
+	Phone           string `json:"phone"`
 	RotateRefresh   bool   `json:"-"`
 }
 type SignInReq struct {
 	Email         string `json:"email" binding:"required"`
 	Password      string `json:"password" binding:"required"`
-	Phone         string `json:"phone" binding:"required"`
 	RotateRefresh bool   `json:"-"`
 }
 type PhoneVerifyReq struct {
-	Phone string `json:"phone" binding:"required"`
+	Phone string `json:"phone"`
 }
 type OTPVerifyReq struct {
-	Phone string `json:"phone" binding:"required"`
+	Phone string `json:"phone"`
 	Code  string `json:"code" binding:"required,len=6"`
 }
 type AuthResp struct {

@@ -953,10 +953,13 @@ paths:
                   format: email
                 phone:
                   type: string
+                  nullable: true
+                  description: Omit or send null or blank to create an account with a null phone.
                 password:
                   type: string
                   writeOnly: true
                   minLength: 8
+                  description: At least one uppercase letter and one digit, with a maximum of 72 UTF-8 bytes.
                 confirm_password:
                   type: string
                   writeOnly: true
@@ -964,15 +967,19 @@ paths:
               required:
               - full_name
               - email
-              - phone
               - password
               - confirm_password
       responses:
         '200':
           description: Account created with data.token, data.refresh_token, and data.user.
         '400':
-          description: Invalid signup details or an email already registered, including
-            case variants.
+          description: Invalid request fields return validation_failed. A password that violates the policy returns weak_password.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
         '413':
@@ -998,13 +1005,21 @@ paths:
                   type: string
                   writeOnly: true
                 phone:
-                  type: string
+                  description: Legacy field accepted and ignored.
               required:
               - email
               - password
       responses:
         '200':
           description: Signed in with data.token, data.refresh_token, and data.user.
+        '400':
+          description: Invalid request fields return validation_failed.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '401':
           description: Invalid credentials.
         '403':
@@ -1029,7 +1044,13 @@ paths:
         '200':
           description: Generic acknowledgement for an eligible address.
         '400':
-          description: Invalid email.
+          description: Invalid request fields return validation_failed.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
         '429':
@@ -1049,13 +1070,19 @@ paths:
               properties:
                 email: {type: string, format: email}
                 code: {type: string, minLength: 6, maxLength: 6}
-                password: {type: string, minLength: 8, maxLength: 72}
+                password: {type: string, minLength: 8, maxLength: 72, description: Include an uppercase letter and a digit. A maximum of 72 UTF-8 bytes also applies.}
                 confirm_password: {type: string, minLength: 8, maxLength: 72}
       responses:
         '200':
           description: Password updated and refresh sessions revoked.
         '400':
-          description: Invalid request or invalid or expired recovery code.
+          description: Returns validation_failed, weak_password, otp_invalid, otp_expired, or otp_locked.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
         '429':
@@ -1084,13 +1111,19 @@ paths:
         '200':
           description: Email OTP sent.
         '400':
-          description: The email address is invalid.
+          description: Invalid request fields return validation_failed.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
         '429':
-          description: The authentication request budget or OTP resend limit is exhausted.
+          $ref: '#/components/responses/OTPResendLimited'
         '413':
           $ref: '#/components/responses/BodyTooLarge'
   /auth/verify-email-otp:
@@ -1120,7 +1153,13 @@ paths:
         '200':
           description: Email OTP verified.
         '400':
-          description: The email address or code is invalid.
+          description: Returns validation_failed, otp_invalid, otp_expired, or otp_locked.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '403':
@@ -1143,17 +1182,25 @@ paths:
               properties:
                 phone:
                   type: string
-              required:
-              - phone
+                  nullable: true
+                  description: Omitted, null, or blank uses the signed-in account’s stored number.
       responses:
         '200':
           description: Phone OTP sent.
+        '400':
+          description: Invalid request fields or a missing usable phone number return validation_failed.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
         '429':
-          description: The authentication request budget or OTP resend limit is exhausted.
+          $ref: '#/components/responses/OTPResendLimited'
         '413':
           $ref: '#/components/responses/BodyTooLarge'
   /auth/verify-otp:
@@ -1170,19 +1217,26 @@ paths:
               properties:
                 phone:
                   type: string
+                  nullable: true
+                  description: Omitted, null, or blank uses the signed-in account’s stored number.
                 code:
                   type: string
                   writeOnly: true
                   minLength: 6
                   maxLength: 6
               required:
-              - phone
               - code
       responses:
         '200':
           description: Phone verified.
         '400':
-          description: Invalid, expired, used, or locked OTP.
+          description: Invalid request fields return validation_failed. SMS challenge failures retain their legacy error.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '413':
@@ -1216,7 +1270,13 @@ paths:
         '200':
           description: Profile updated.
         '400':
-          description: Invalid update or a replacement email already registered to another account.
+          description: Invalid request fields return validation_failed. Other failures may use the legacy error.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '403':
@@ -1235,17 +1295,25 @@ paths:
               properties:
                 phone:
                   type: string
-              required:
-              - phone
+                  nullable: true
+                  description: Supply the new number to start a phone change.
       responses:
         '200':
           description: Phone-change OTP sent.
+        '400':
+          description: A valid new number is required to proceed. Returns validation_failed for invalid fields.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '403':
           $ref: '#/components/responses/EmailDomainNotAllowed'
         '429':
-          description: The authentication request budget or OTP resend limit is exhausted.
+          $ref: '#/components/responses/OTPResendLimited'
         '413':
           $ref: '#/components/responses/BodyTooLarge'
   /update/phone/confirm-update:
@@ -1271,7 +1339,13 @@ paths:
         '200':
           description: Phone number updated.
         '400':
-          description: Missing pending change or invalid, expired, used, or locked OTP.
+          description: Invalid request fields return validation_failed. SMS challenge failures retain their legacy error.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '413':
@@ -1312,7 +1386,13 @@ paths:
                         type: string
                         description: Present for a rotating session. Replace the previously stored refresh token atomically.
         '400':
-          description: A JSON refresh token is required.
+          description: Invalid request fields return validation_failed.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '401':
           $ref: '#/components/responses/LegacyAuthFailure'
         '413':
@@ -2439,7 +2519,7 @@ paths:
               required: [current_password, new_password, confirm_password]
               properties:
                 current_password: {type: string, writeOnly: true}
-                new_password: {type: string, writeOnly: true, minLength: 8}
+                new_password: {type: string, writeOnly: true, minLength: 8, description: Include an uppercase letter and a digit. A maximum of 72 UTF-8 bytes also applies.}
                 confirm_password: {type: string, writeOnly: true, minLength: 8}
       responses:
         '200':
@@ -2448,10 +2528,13 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/MessageOnlyResponse'}
         '400':
-          description: Invalid payload, password shorter than 8 characters, password mismatch, or incorrect current password.
+          description: Returns weak_password for policy failures or validation_failed for invalid fields. An incorrect current password retains its legacy error.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/LegacyError'}
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '401': {$ref: '#/components/responses/LegacyAuthFailure'}
   /update/location:
     put:
@@ -2474,10 +2557,13 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/MessageOnlyResponse'}
         '400':
-          description: Invalid payload or coordinates outside valid ranges.
+          description: Invalid coordinates or request fields return validation_failed.
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/LegacyError'}
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AuthInputError'
+                  - $ref: '#/components/schemas/LegacyError'
         '401': {$ref: '#/components/responses/LegacyAuthFailure'}
         '500':
           description: Failed to persist location.
@@ -3339,6 +3425,21 @@ components:
             $ref: '#/components/schemas/RequestPolicyError'
           example:
             error: {code: body_too_large, message: Request body exceeds 1 MiB}
+    OTPResendLimited:
+      description: The authentication request budget or OTP resend limit is exhausted.
+      headers:
+        Retry-After:
+          description: Seconds until the caller can retry.
+          schema: {type: integer, minimum: 1}
+      content:
+        application/json:
+          schema:
+            oneOf:
+              - $ref: '#/components/schemas/LegacyError'
+              - $ref: '#/components/schemas/RequestPolicyError'
+          example:
+            error: Please wait before requesting another OTP
+            code: otp_rate_limited
     AuthRateLimited:
       description: HTTP 429. The client IP exhausted its shared authentication request budget.
       headers:
@@ -3450,6 +3551,20 @@ components:
         status:
           type: string
           enum: [ok, ready]
+    AuthInputError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: {type: string, enum: [validation_failed, weak_password, otp_invalid, otp_expired, otp_locked]}
+            message: {type: string}
+            fields:
+              type: object
+              description: Public JSON field names and reasons on validation_failed responses.
+              additionalProperties: {type: string}
     LegacyError:
       type: object
       required: [error]

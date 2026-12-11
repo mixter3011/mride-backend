@@ -56,7 +56,7 @@ func (o *OTPSvc) ResetPassword(userID int, email, code, password string) error {
 			return result.Error
 		}
 		if result.RowsAffected != 1 {
-			return errInvalidOTP
+			return ErrOTPInvalid
 		}
 		if err := tx.Model(&models.AuthRefreshFamily{}).Where("user_id = ? AND revoked_at IS NULL", userID).
 			Update("revoked_at", now).Error; err != nil {

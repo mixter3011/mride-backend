@@ -3,6 +3,7 @@ package services
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"mride-backend/internal/models"
 	"mride-backend/internal/utils"
@@ -12,13 +13,20 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-var errEmailAlreadyRegistered = errors.New("email already registered")
+var (
+	ErrEmailAlreadyRegistered = errors.New("email already registered")
+	ErrPhoneAlreadyRegistered = errors.New("phone number already registered")
+)
 
 func emailWriteError(err error) error {
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" &&
-		(pgErr.ConstraintName == "users_normalized_email_uidx" || pgErr.ConstraintName == "idx_users_email") {
-		return errEmailAlreadyRegistered
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		switch pgErr.ConstraintName {
+		case "users_normalized_email_uidx", "idx_users_email":
+			return ErrEmailAlreadyRegistered
+		case "idx_users_phone", "users_phone_key":
+			return ErrPhoneAlreadyRegistered
+		}
 	}
 	return err
 }
@@ -50,14 +58,19 @@ func (a *AuthSvc) SignUp(req models.SignUpReq) (*models.AuthResp, error) {
 		return nil, err
 	}
 	if count > 0 {
-		return nil, errEmailAlreadyRegistered
+		return nil, ErrEmailAlreadyRegistered
 	}
 
-	if err := a.db.Model(&models.User{}).Where("phone = ?", req.Phone).Count(&count).Error; err != nil {
-		return nil, err
-	}
-	if count > 0 {
-		return nil, fmt.Errorf("phone number already registered")
+	var phone *string
+	if supplied := strings.TrimSpace(req.Phone); supplied != "" {
+		exists, err := a.PhoneExists(supplied)
+		if err != nil {
+			return nil, err
+		}
+		if exists {
+			return nil, ErrPhoneAlreadyRegistered
+		}
+		phone = &supplied
 	}
 
 	pwdHash, err := utils.HashPwd(req.Password)
@@ -69,7 +82,7 @@ func (a *AuthSvc) SignUp(req models.SignUpReq) (*models.AuthResp, error) {
 		FullName:     req.FullName,
 		Email:        req.Email,
 		PasswordHash: pwdHash,
-		Phone:        &req.Phone,
+		Phone:        phone,
 	}
 
 	var response *models.AuthResp
@@ -139,7 +152,7 @@ func (a *AuthSvc) UpdateProfile(userID int, req models.UpdateProfileReq) error {
 			return err
 		}
 		if count > 0 {
-			return errEmailAlreadyRegistered
+			return ErrEmailAlreadyRegistered
 		}
 	}
 

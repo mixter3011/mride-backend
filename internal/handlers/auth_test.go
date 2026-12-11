@@ -270,8 +270,8 @@ func TestSignUpAndSignInEndpoints(t *testing.T) {
 	signupBody := models.SignUpReq{
 		FullName:        "Test User",
 		Email:           "test@example.com",
-		Password:        "password123",
-		ConfirmPassword: "password123",
+		Password:        "Password123",
+		ConfirmPassword: "Password123",
 		Phone:           "9999999999",
 	}
 	jsonBody, _ := json.Marshal(signupBody)
@@ -284,8 +284,7 @@ func TestSignUpAndSignInEndpoints(t *testing.T) {
 
 	signinBody := models.SignInReq{
 		Email:    "test@example.com",
-		Password: "password123",
-		Phone:    "9999999999",
+		Password: "Password123",
 	}
 	jsonBody, _ = json.Marshal(signinBody)
 	req, _ = http.NewRequest("POST", "/auth/signin", bytes.NewBuffer(jsonBody))
@@ -336,12 +335,12 @@ func TestNormalizedEmailConflicts(t *testing.T) {
 		return res
 	}
 	signup := request("POST", "/auth/signup",
-		`{"full_name":"New User","email":"LEGACY@example.com","password":"password123","confirm_password":"password123","phone":"9999991111"}`, nil)
+		`{"full_name":"New User","email":"LEGACY@example.com","password":"Password123","confirm_password":"Password123","phone":"9999991111"}`, nil)
 	update := request("PUT", "/update/profile", `{"email":"LEGACY@example.com"}`, &other)
-	for _, rejected := range []*httptest.ResponseRecorder{signup, update} {
-		require.Equal(t, http.StatusBadRequest, rejected.Code)
-		require.JSONEq(t, `{"error":"email already registered"}`, rejected.Body.String())
-	}
+	require.Equal(t, http.StatusBadRequest, signup.Code)
+	require.JSONEq(t, `{"error":{"code":"validation_failed","message":"Check the request fields.","fields":{"email":"This email is already registered."}}}`, signup.Body.String())
+	require.Equal(t, http.StatusBadRequest, update.Code)
+	require.JSONEq(t, `{"error":"email already registered"}`, update.Body.String())
 	unchanged := request("PUT", "/update/profile", `{"full_name":"Legacy User","email":"Legacy@Example.com"}`, &existing)
 	require.Equal(t, http.StatusOK, unchanged.Code, unchanged.Body.String())
 }
@@ -437,8 +436,8 @@ func TestUpdatePasswordHandler(t *testing.T) {
 
 	body := models.UpdatePasswordReq{
 		CurrentPassword: "old123",
-		NewPassword:     "new12345",
-		ConfirmPassword: "new12345",
+		NewPassword:     "New12345",
+		ConfirmPassword: "New12345",
 	}
 	jsonBody, _ := json.Marshal(body)
 

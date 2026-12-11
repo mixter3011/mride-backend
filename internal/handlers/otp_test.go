@@ -281,10 +281,7 @@ func TestSendOTPHandlerPhoneAlreadyExists(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, resp.Code)
 
-	var response map[string]interface{}
-	err = json.Unmarshal(resp.Body.Bytes(), &response)
-	assert.NoError(t, err)
-	assert.Contains(t, response["error"], "already registered")
+	require.JSONEq(t, `{"error":{"code":"validation_failed","message":"Check the request fields.","fields":{"phone":"This phone number is already registered."}}}`, resp.Body.String())
 }
 
 func TestSendOTPHandlerInvalidPhone(t *testing.T) {
@@ -320,10 +317,7 @@ func TestSendOTPHandlerInvalidPhone(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, resp.Code)
 
-	var response map[string]interface{}
-	err = json.Unmarshal(resp.Body.Bytes(), &response)
-	assert.NoError(t, err)
-	assert.Contains(t, response["error"], "Invalid phone format")
+	require.JSONEq(t, `{"error":{"code":"validation_failed","message":"Check the request fields.","fields":{"phone":"Enter a valid phone number."}}}`, resp.Body.String())
 }
 
 func TestSendEmailOTPHandler(t *testing.T) {
@@ -438,8 +432,5 @@ func TestSendEmailOTPHandlerInvalidEmail(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, resp.Code)
 
-	var response map[string]interface{}
-	err = json.Unmarshal(resp.Body.Bytes(), &response)
-	assert.NoError(t, err)
-	assert.Contains(t, response["error"], "Invalid email format")
+	require.JSONEq(t, `{"error":{"code":"validation_failed","message":"Check the request fields.","fields":{"email":"Enter a valid email address."}}}`, resp.Body.String())
 }

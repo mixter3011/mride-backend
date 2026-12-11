@@ -1,8 +1,11 @@
 package handlers
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
+	"strings"
 	"time"
 
 	"mride-backend/internal/middleware"
@@ -11,6 +14,7 @@ import (
 	"mride-backend/internal/utils"
 
 	"github.com/gin-gonic/gin"
+	"github.com/go-playground/validator/v10"
 )
 
 type AuthHandler struct {
@@ -31,8 +35,7 @@ func NewAuthHandler(authSvc *services.AuthSvc, otpSvc services.OTPService, email
 
 func (h *AuthHandler) SignUp(c *gin.Context) {
 	var req models.SignUpReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
+	if !bindAuthJSON(c, &req) {
 		return
 	}
 
@@ -40,15 +43,25 @@ func (h *AuthHandler) SignUp(c *gin.Context) {
 		return
 	}
 
-	if !utils.ValidPwd(req.Password) {
-		utils.ErrJSON(c, http.StatusBadRequest, "Password must be at least 8 characters")
+	if !validateNewPassword(c, req.Password, req.ConfirmPassword) {
+		return
+	}
+	if phone := strings.TrimSpace(req.Phone); phone != "" && !utils.ValidPhone(phone) {
+		authValidationField(c, "phone", "Enter a valid phone number.")
 		return
 	}
 
 	req.RotateRefresh = c.GetHeader("X-Refresh-Rotation") == "1"
 	resp, err := h.authSvc.SignUp(req)
-	if err != nil {
-		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
+	switch {
+	case errors.Is(err, services.ErrEmailAlreadyRegistered):
+		authValidationField(c, "email", "This email is already registered.")
+		return
+	case errors.Is(err, services.ErrPhoneAlreadyRegistered):
+		authValidationField(c, "phone", "This phone number is already registered.")
+		return
+	case err != nil:
+		utils.ErrJSON(c, http.StatusBadRequest, "Could not create account")
 		return
 	}
 
@@ -57,8 +70,7 @@ func (h *AuthHandler) SignUp(c *gin.Context) {
 
 func (h *AuthHandler) SignIn(c *gin.Context) {
 	var req models.SignInReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
+	if !bindAuthJSON(c, &req) {
 		return
 	}
 
@@ -69,7 +81,7 @@ func (h *AuthHandler) SignIn(c *gin.Context) {
 	req.RotateRefresh = c.GetHeader("X-Refresh-Rotation") == "1"
 	resp, err := h.authSvc.SignIn(req)
 	if err != nil {
-		utils.ErrJSON(c, http.StatusUnauthorized, err.Error())
+		utils.ErrJSON(c, http.StatusUnauthorized, "Invalid credentials")
 		return
 	}
 
@@ -119,8 +131,7 @@ func (h *AuthHandler) UpdateProfile(c *gin.Context) {
 	}
 
 	var req models.UpdateProfileReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
+	if !bindAuthJSON(c, &req) {
 		return
 	}
 
@@ -145,18 +156,11 @@ func (h *AuthHandler) UpdatePassword(c *gin.Context) {
 	}
 
 	var req models.UpdatePasswordReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
+	if !bindAuthJSON(c, &req) {
 		return
 	}
 
-	if !utils.ValidPwd(req.NewPassword) {
-		utils.ErrJSON(c, http.StatusBadRequest, "Password must be at least 8 characters")
-		return
-	}
-
-	if req.NewPassword != req.ConfirmPassword {
-		utils.ErrJSON(c, http.StatusBadRequest, "Passwords don't match")
+	if !validateNewPassword(c, req.NewPassword, req.ConfirmPassword) {
 		return
 	}
 
@@ -177,13 +181,12 @@ func (h *AuthHandler) RequestPhoneUpdate(c *gin.Context) {
 	}
 
 	var req models.UpdatePhoneReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
+	if !bindAuthJSON(c, &req) {
 		return
 	}
 
 	if !utils.ValidPhone(req.Phone) {
-		utils.ErrJSON(c, http.StatusBadRequest, "Invalid phone format")
+		authValidationField(c, "phone", "Enter a valid phone number.")
 		return
 	}
 	if !allowOTPAccount(c, h.authSvc, h.emailPolicy, userID.(int)) {
@@ -196,7 +199,7 @@ func (h *AuthHandler) RequestPhoneUpdate(c *gin.Context) {
 		return
 	}
 	if exists {
-		utils.ErrJSON(c, http.StatusBadRequest, "Phone number already registered")
+		authValidationField(c, "phone", "This phone number is already registered.")
 		return
 	}
 
@@ -229,8 +232,7 @@ func (h *AuthHandler) ConfirmPhoneUpdate(c *gin.Context) {
 	}
 
 	var req models.ConfirmPhoneUpdateReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
+	if !bindAuthJSON(c, &req) {
 		return
 	}
 
@@ -265,17 +267,16 @@ func (h *AuthHandler) UpdateLocation(c *gin.Context) {
 	}
 
 	var req models.UpdateLocationReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
+	if !bindAuthJSON(c, &req) {
 		return
 	}
 
 	if req.Latitude < -90 || req.Latitude > 90 {
-		utils.ErrJSON(c, http.StatusBadRequest, "Invalid latitude")
+		authValidationField(c, "latitude", "Enter a latitude between -90 and 90.")
 		return
 	}
 	if req.Longitude < -180 || req.Longitude > 180 {
-		utils.ErrJSON(c, http.StatusBadRequest, "Invalid longitude")
+		authValidationField(c, "longitude", "Enter a longitude between -180 and 180.")
 		return
 	}
 
@@ -296,13 +297,12 @@ func (h *AuthHandler) UpdatePhone(c *gin.Context) {
 	}
 
 	var req models.UpdatePhoneReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
+	if !bindAuthJSON(c, &req) {
 		return
 	}
 
 	if !utils.ValidPhone(req.Phone) {
-		utils.ErrJSON(c, http.StatusBadRequest, "Invalid phone format")
+		authValidationField(c, "phone", "Enter a valid phone number.")
 		return
 	}
 
@@ -312,7 +312,7 @@ func (h *AuthHandler) UpdatePhone(c *gin.Context) {
 		return
 	}
 	if exists {
-		utils.ErrJSON(c, http.StatusBadRequest, "Phone number already registered")
+		authValidationField(c, "phone", "This phone number is already registered.")
 		return
 	}
 
@@ -343,10 +343,9 @@ func (h *AuthHandler) VerifyPhone(c *gin.Context) {
 
 func (h *AuthHandler) RefreshToken(c *gin.Context) {
 	var req struct {
-		RefreshToken string `json:"refresh_token"`
+		RefreshToken string `json:"refresh_token" binding:"required"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil || req.RefreshToken == "" {
-		utils.ErrJSON(c, http.StatusBadRequest, "Refresh token required")
+	if !bindAuthJSON(c, &req) {
 		return
 	}
 
@@ -388,4 +387,81 @@ func (h *AuthHandler) LogoutAll(c *gin.Context) {
 		return
 	}
 	utils.SuccJSON(c, "Logged out successfully", nil)
+}
+
+// bindAuthJSON converts binding failures into public JSON field names and fixed
+// messages. The validator and decoder errors can include Go names or input.
+func bindAuthJSON(c *gin.Context, request any) bool {
+	err := c.ShouldBindJSON(request)
+	if err == nil {
+		return true
+	}
+	fields := make(map[string]string)
+	var invalidFields validator.ValidationErrors
+	var invalidType *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &invalidFields):
+		requestType := reflect.TypeOf(request).Elem()
+		for _, invalid := range invalidFields {
+			field, ok := requestType.FieldByName(invalid.StructField())
+			if !ok {
+				continue
+			}
+			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			if name == "" || name == "-" {
+				continue
+			}
+			switch invalid.Tag() {
+			case "required":
+				fields[name] = "This field is required."
+			case "len":
+				fields[name] = "Enter exactly " + invalid.Param() + " characters."
+			case "min":
+				fields[name] = "Enter at least " + invalid.Param() + " characters."
+			case "max":
+				fields[name] = "Enter at most " + invalid.Param() + " characters."
+			default:
+				fields[name] = "Enter a valid value."
+			}
+		}
+	case errors.As(err, &invalidType):
+		requestType := reflect.TypeOf(request).Elem()
+		for i := range requestType.NumField() {
+			name, _, _ := strings.Cut(requestType.Field(i).Tag.Get("json"), ",")
+			if name != "" && name != "-" && name == invalidType.Field {
+				fields[name] = "Enter a value of the correct type."
+				break
+			}
+		}
+	}
+	if len(fields) == 0 {
+		fields["body"] = "Provide a valid JSON object."
+	}
+	writeAuthValidation(c, fields)
+	return false
+}
+
+func writeAuthValidation(c *gin.Context, fields map[string]string) {
+	c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{
+		"code": "validation_failed", "message": "Check the request fields.", "fields": fields,
+	}})
+}
+
+func authValidationField(c *gin.Context, name, reason string) {
+	writeAuthValidation(c, map[string]string{name: reason})
+}
+
+func validateNewPassword(c *gin.Context, password, confirmation string) bool {
+	if !utils.ValidPwd(password) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{
+			"code":    "weak_password",
+			"message": "Use at least 8 characters, including at least one uppercase letter and one number, and at most 72 bytes.",
+		}})
+		return false
+	}
+	if password != confirmation {
+		authValidationField(c, "confirm_password", "The passwords must match.")
+		return false
+	}
+	return true
 }
