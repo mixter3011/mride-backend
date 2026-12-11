@@ -412,6 +412,16 @@ func (c *Client) writePump(ws *WebSocketSvc) {
 	}
 }
 
+// DisconnectUser closes the active connection after committed account deletion.
+func (ws *WebSocketSvc) DisconnectUser(userID int) {
+	ws.clientsMux.Lock()
+	defer ws.clientsMux.Unlock()
+	if client := ws.clients[userID]; client != nil {
+		client.cleanup(ws)
+		delete(ws.clients, userID)
+	}
+}
+
 func (ws *WebSocketSvc) removeClient(client *Client) {
 	ws.clientsMux.Lock()
 	defer ws.clientsMux.Unlock()

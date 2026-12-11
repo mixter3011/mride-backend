@@ -12,18 +12,6 @@ x-missing-routes:
     Routes expected by client planning docs or deferred features that are NOT
     registered in the backend router as of T22.
   routes:
-    - route: DELETE /me
-      feature: Account deletion
-      status: missing
-      notes: Planned for T24 (password re-auth, session/token revocation, S3 cleanup, PII scrub).
-    - route: GET /me/notification-preferences
-      feature: Notification preferences
-      status: missing
-      notes: Planned for T24. Legacy GET /push/preferences exists only when FCM is initialized and omits reminder_lead_minutes.
-    - route: PUT /me/notification-preferences
-      feature: Notification preferences
-      status: missing
-      notes: Planned for T24. Legacy PUT /push/preferences exists only when FCM is initialized and omits reminder_lead_minutes.
     - route: GET /ride/{id}
       feature: Single ride detail
       status: missing
@@ -920,6 +908,55 @@ paths:
           description: The user no longer exists.
         '503':
           $ref: '#/components/responses/EmailVerificationUnavailable'
+    delete:
+      summary: Permanently delete the signed-in account
+      description: Re-authenticates with the current password. Sessions are revoked, the email can be reused, and uploaded objects are queued for cleanup. Shared ride and chat history is anonymized.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: {type: string, writeOnly: true}
+      responses:
+        '204': {description: Account deleted. Discard local tokens and account state.}
+        '400': {$ref: '#/components/responses/AccountValidationFailure'}
+        '401': {$ref: '#/components/responses/AuthFailure'}
+        '403':
+          description: Incorrect current password. The error code is invalid_password.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RequestPolicyError'}
+        '503':
+          description: Authentication or account deletion unavailable.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RequestPolicyError'}
+  /me/notification-preferences:
+    get:
+      summary: Read the signed-in account's notification preferences
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/AccountNotificationPreferences'}
+        '401': {$ref: '#/components/responses/AuthFailure'}
+        '503': {description: Authentication or preferences unavailable.}
+    put:
+      summary: Update the signed-in account's notification preferences
+      description: Omit any fields that should retain their current values. Push delivery still respects the global push and quiet-hours settings.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AccountNotificationPreferences'}
+      responses:
+        '200': {$ref: '#/components/responses/AccountNotificationPreferences'}
+        '400': {$ref: '#/components/responses/AccountValidationFailure'}
+        '401': {$ref: '#/components/responses/AuthFailure'}
+        '503': {description: Authentication or preferences unavailable.}
   /auth/profile:
     get:
       summary: Retrieve the authenticated user's profile
@@ -3251,6 +3288,24 @@ components:
       description: Send 1 when the client can persist a new refresh token. Rotation remains enabled for that session.
       schema: {type: string, enum: ['1']}
   responses:
+    AccountValidationFailure:
+      description: Invalid request fields. The error code is validation_failed.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/AuthInputError'}
+    AccountNotificationPreferences:
+      description: Effective preferences for the signed-in account.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [message, data]
+            properties:
+              message: {type: string}
+              data:
+                allOf:
+                  - $ref: '#/components/schemas/AccountNotificationPreferences'
+                  - required: [ride_activity, chat_messages, ride_reminders, reminder_lead_minutes]
     PlaceSettings:
       description: Home and work places resolved from the caller's current saved places.
       content:
@@ -3480,6 +3535,13 @@ components:
         to the refresh endpoint. Rotating sessions issue 15-minute access tokens.
         Existing non-rotating sessions keep the 24-hour access-token lifetime.
   schemas:
+    AccountNotificationPreferences:
+      type: object
+      properties:
+        ride_activity: {type: boolean, default: true}
+        chat_messages: {type: boolean, default: true}
+        ride_reminders: {type: boolean, default: true}
+        reminder_lead_minutes: {type: integer, enum: [10, 15, 30, 60], default: 30}
     ChatMessage:
       type: object
       required: [id, ride_id, sender_id, message, created_at, is_mine, is_read, sender]
@@ -3757,6 +3819,7 @@ components:
         subscription_join_enabled: {type: boolean}
         subscription_leave_enabled: {type: boolean}
         subscription_reminder_enabled: {type: boolean}
+        reminder_lead_minutes: {type: integer, enum: [10, 15, 30, 60], readOnly: true}
         quiet_hours_enabled: {type: boolean}
         quiet_hours_start: {type: string, maxLength: 5, description: HH:MM format.}
         quiet_hours_end: {type: string, maxLength: 5, description: HH:MM format.}

@@ -40,7 +40,7 @@ func hasEmailVerification(db *gorm.DB, userID int, cutoff time.Time) (bool, erro
 
 func (a *AuthSvc) FindUserByEmail(email string) (models.User, error) {
 	var user models.User
-	err := a.db.Select("id", "email").Where("email = ?", email).Take(&user).Error
+	err := a.db.Select("id", "email").Where("email = ? AND account_deleted_at IS NULL", email).Take(&user).Error
 	return user, err
 }
 

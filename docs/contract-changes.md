@@ -30,9 +30,6 @@ The following routes are referenced by client planning docs or upcoming tasks an
 
 | Missing route | Feature | Status | Current workaround / planned task |
 |---|---|---|---|
-| `DELETE /me` | Account deletion | **missing** | Planned for **T24** (password re-authentication, session/device revocation, S3 object cleanup, ride/chat anonymisation, PII scrub). |
-| `GET /me/notification-preferences` | Notification preferences | **missing** | Planned for **T24** (always-available user endpoint with `reminder_lead_minutes`). Legacy `GET /push/preferences` is registered only when FCM initializes and lacks `reminder_lead_minutes`. |
-| `PUT /me/notification-preferences` | Notification preferences | **missing** | Planned for **T24**. Legacy `PUT /push/preferences` is registered only when FCM initializes and lacks `reminder_lead_minutes`. |
 | `GET /ride/{id}` (or `GET /rides/{id}`) | Single ride detail | **missing** | `RideHandler.GetRide` exists in `internal/handlers/ride.go` but is not registered in `cmd/server/main.go`. Clients read ride details from list responses (`GET /rides/my`, `GET /rides/nearby`, `GET /rides/all`, `GET /rides/search`). |
 | `PUT /ride/{id}` (or `PATCH /ride/{id}`) | Ride edit | **missing** | Not implemented; drivers delete (`DELETE /ride/{id}/delete`) and recreate rides. |
 | `POST /ride/{id}/cancel` | Ride cancel | **missing** | Use `DELETE /ride/{id}/delete`. |
@@ -66,5 +63,5 @@ All changes shipped through T20 are backwards compatible for existing Flutter bu
 ## Upcoming planned contract changes (not yet implemented)
 
 - **T23 (Signup alignment):** `phone` becomes optional (`NULL`), password policy tightens (8+ chars, 1 uppercase, 1 number -> `weak_password`), email OTP errors refine to `otp_invalid`, `otp_expired`, `otp_locked`, and `Retry-After` is sent on every OTP `429`.
-- **T24 (Account deletion & notification preferences):** Adds `DELETE /me`, `GET /me/notification-preferences`, and `PUT /me/notification-preferences`.
+- **T24 (Account deletion and notification preferences):** `DELETE /me` re-authenticates with the current password and returns 204 after deletion. `GET` and `PUT /me/notification-preferences` are available without FCM and expose the account reminder lead and activity toggles.
 - **T21 (On hold):** Optional `route_polyline`, `distance_m`, and `duration_s` on ride create and read responses.

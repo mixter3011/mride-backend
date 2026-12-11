@@ -49,7 +49,7 @@ func WriteAuthFailure(c *gin.Context, err error, message string) {
 	c.Header("X-Auth-Error-Code", code)
 	switch c.FullPath() {
 	case "/admin/driver-documents", "/admin/driver-documents/:id/approve", "/admin/driver-documents/:id/reject", "/admin/users/:id/avatar",
-		"/me", "/me/avatar", "/me/avatar/confirm", "/me/avatar/upload-url", "/auth/logout-all", "/places/campus", "/places/recent", "/places/saved", "/places/saved/:id", "/places/settings", "/driver/status", "/driver/documents/upload-url", "/driver/documents/submit", "/rides/:id/driver-verification":
+		"/me", "/me/notification-preferences", "/me/avatar", "/me/avatar/confirm", "/me/avatar/upload-url", "/auth/logout-all", "/places/campus", "/places/recent", "/places/saved", "/places/saved/:id", "/places/settings", "/driver/status", "/driver/documents/upload-url", "/driver/documents/submit", "/rides/:id/driver-verification":
 		c.AbortWithStatusJSON(status, gin.H{"error": gin.H{"code": code, "message": message}})
 	default:
 		c.AbortWithStatusJSON(status, gin.H{"error": message, "code": code})

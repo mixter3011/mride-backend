@@ -117,6 +117,14 @@ func main() {
 	webSocketSvc := services.NewWebSocketSvc(database)
 
 	notificationSvc := services.NewNotificationSvc(database, webSocketSvc)
+	accountDeletion := services.NewAccountDeletion(authSvc, notificationSvc)
+	if avatarStorage != nil {
+		accountDeletion.UseAvatarStorage(avatarStorage)
+	}
+	if documentStorage != nil {
+		accountDeletion.UseDocumentStorage(documentStorage)
+	}
+	accountHandler := handlers.NewAccountHandler(authSvc, accountDeletion, webSocketSvc)
 
 	pushNotificationSvc, err := services.NewPushNotificationSvc(
 		database,
@@ -218,7 +226,7 @@ func main() {
 
 	recentEmail := middleware.RequireRecentEmailVerification(authSvc, reverifyPeriod)
 	requireAvatar := handlers.RequireAvatar(authSvc, cfg.AvatarRequired)
-	protected := r.Group("/", middleware.AuthMiddleware(jwtSvc), recentEmail)
+	protected := r.Group("/", middleware.AuthMiddleware(jwtSvc), accountHandler.RequireActive, recentEmail)
 	if err := handlers.RegisterDriverAdmin(protected, services.NewDriverAdmin(database, avatarPublisher),
 		strings.EqualFold(strings.TrimSpace(os.Getenv("DRIVER_ADMIN_ENABLED")), "true"), os.Getenv("DRIVER_ADMIN_USER_IDS")); err != nil {
 		log.Fatal(err)
@@ -241,6 +249,9 @@ func main() {
 		protected.POST("/auth/verify-email-otp", otpHandler.VerifyEmailOTP)
 		protected.GET("/auth/profile", authHandler.GetProfile)
 		protected.GET("/me", authHandler.GetProfile)
+		protected.DELETE("/me", accountHandler.Delete)
+		protected.GET("/me/notification-preferences", accountHandler.GetPreferences)
+		protected.PUT("/me/notification-preferences", accountHandler.PutPreferences)
 		protected.POST("/me/avatar/upload-url", handlers.NewAvatarUploadHandler(avatarUploads))
 
 		protected.PUT("/update/profile", authHandler.UpdateProfile)
@@ -318,7 +329,7 @@ func main() {
 		protected.POST("/ws/cleanup", webSocketHandler.CleanupStaleConnections)
 	}
 
-	r.GET("/ws", middleware.WebSocketAuthMiddleware(jwtSvc), recentEmail, webSocketHandler.HandleWebSocket)
+	r.GET("/ws", middleware.WebSocketAuthMiddleware(jwtSvc), accountHandler.RequireActive, recentEmail, webSocketHandler.HandleWebSocket)
 
 	srv := &http.Server{
 		Addr:           ":" + cfg.Port,
@@ -382,6 +393,12 @@ func main() {
 		for lifecycleCtx.Err() == nil {
 			if err := rideSvc.ReconcileRideLifecycle(lifecycleCtx, time.Now()); err != nil && lifecycleCtx.Err() == nil {
 				slog.Warn("ride lifecycle sweep failed", "error", err)
+			}
+			cleanupCtx, cancelCleanup := context.WithTimeout(lifecycleCtx, 30*time.Second)
+			cleanupErr := accountDeletion.CleanObjects(cleanupCtx)
+			cancelCleanup()
+			if cleanupErr != nil && lifecycleCtx.Err() == nil {
+				slog.Warn("account deletion cleanup deferred")
 			}
 			if err := rideSvc.PruneRideIdempotency(lifecycleCtx); err != nil && lifecycleCtx.Err() == nil {
 				slog.Warn("ride idempotency cleanup failed")

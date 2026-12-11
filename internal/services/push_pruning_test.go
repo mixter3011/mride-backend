@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	firebase "firebase.google.com/go/v4"
 	"firebase.google.com/go/v4/messaging"
@@ -90,4 +91,50 @@ func TestPushPrunesOnlyCurrentUnregisteredToken(t *testing.T) {
 			require.Equal(t, tc.reason, event.ErrorMessage)
 		})
 	}
+}
+
+func TestAccountPreferencesSuppressPush(t *testing.T) {
+	db := setupPushTestDB(t)
+	require.NoError(t, db.AutoMigrate(&models.User{}))
+	conn, err := db.DB()
+	require.NoError(t, err)
+	conn.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	user := models.User{Email: "settings@example.test"}
+	require.NoError(t, db.Create(&user).Error)
+	auth := NewAuthSvc(db, nil)
+	disabled := false
+	prefs, err := auth.UpdateAccountPreferences(context.Background(), user.ID, AccountPreferenceUpdate{
+		RideActivity: &disabled, ChatMessages: &disabled, RideReminders: &disabled,
+	})
+	require.NoError(t, err)
+	require.False(t, prefs.RideActivity)
+	require.False(t, prefs.ChatMessages)
+	require.False(t, prefs.RideReminders)
+	sent := make(chan *messaging.Message, 1)
+	push := &PushNotificationSvc{db: db, fcmClient: fixtureFCMSender(func(_ context.Context, message *messaging.Message) (string, error) {
+		sent <- message
+		return "fixture-send", nil
+	})}
+	require.NoError(t, push.RegisterDeviceToken(user.ID, "fixture-fcm-token", "android"))
+	for _, kind := range []string{models.NotificationTypeRideJoin, models.NotificationTypeRideDelete,
+		"subscription_deleted", "chat_message", "subscription_chat_message", "subscription_ride_reminder"} {
+		require.False(t, push.ShouldSendPushNotification(user.ID, kind), kind)
+		require.NoError(t, push.SendPushNotification(user.ID, &models.Notification{Type: kind}))
+	}
+	enabled := true
+	_, err = auth.UpdateAccountPreferences(context.Background(), user.ID, AccountPreferenceUpdate{ChatMessages: &enabled})
+	require.NoError(t, err)
+	require.NoError(t, push.SendPushNotification(user.ID, &models.Notification{Type: "chat_message", Title: "Chat fixture"}))
+	select {
+	case message := <-sent:
+		require.Equal(t, "Chat fixture", message.Notification.Title)
+	case <-time.After(3 * time.Second):
+		t.Fatal("enabled chat push did not reach the mock sender")
+	}
+	require.Eventually(t, func() bool {
+		var count int64
+		return db.Model(&PushNotificationLog{}).Count(&count).Error == nil && count == 1
+	}, 3*time.Second, 10*time.Millisecond)
+	require.Empty(t, sent)
 }

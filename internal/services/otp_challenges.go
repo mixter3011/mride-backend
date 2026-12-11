@@ -135,7 +135,7 @@ func challengeScope(purpose string) (string, bool) {
 func (o *OTPSvc) withOTPAccount(userID int, apply func(*gorm.DB) error) error {
 	return o.db.Transaction(func(tx *gorm.DB) error {
 		var user models.User
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&user, userID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("account_deleted_at IS NULL").First(&user, userID).Error; err != nil {
 			return err
 		}
 		return apply(tx)

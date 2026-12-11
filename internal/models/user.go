@@ -5,21 +5,22 @@ import (
 )
 
 type User struct {
-	ID                 uint      `gorm:"primaryKey" json:"id"`
-	FullName           string    `gorm:"not null" json:"full_name"`
-	Email              string    `gorm:"uniqueIndex;not null" json:"email"`
-	PasswordHash       string    `gorm:"not null" json:"-"`
-	Phone              *string   `gorm:"uniqueIndex" json:"phone"`
-	PhoneVerified      bool      `gorm:"default:false" json:"phone_verified"`
-	Latitude           *float64  `json:"latitude"`
-	Longitude          *float64  `json:"longitude"`
-	RefreshToken       string    `gorm:"type:text" json:"-"`
-	RefreshTokenExpiry time.Time `json:"-"`
-	CreatedAt          time.Time `json:"created_at"`
-	UpdatedAt          time.Time `json:"updated_at"`
-	AvatarKey          *string   `gorm:"->;-:migration" json:"-"`
-	AvatarSource       string    `gorm:"->;-:migration" json:"-"`
-	AvatarURL          *string   `gorm:"-" json:"avatar_url"`
+	ID                 uint       `gorm:"primaryKey" json:"id"`
+	FullName           string     `gorm:"not null" json:"full_name"`
+	Email              string     `gorm:"uniqueIndex;not null" json:"email"`
+	PasswordHash       string     `gorm:"not null" json:"-"`
+	Phone              *string    `gorm:"uniqueIndex" json:"phone"`
+	PhoneVerified      bool       `gorm:"default:false" json:"phone_verified"`
+	Latitude           *float64   `json:"latitude"`
+	Longitude          *float64   `json:"longitude"`
+	RefreshToken       string     `gorm:"type:text" json:"-"`
+	RefreshTokenExpiry time.Time  `json:"-"`
+	AccountDeletedAt   *time.Time `json:"-"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
+	AvatarKey          *string    `gorm:"->;-:migration" json:"-"`
+	AvatarSource       string     `gorm:"->;-:migration" json:"-"`
+	AvatarURL          *string    `gorm:"-" json:"avatar_url"`
 }
 
 // UserProfile provides the writable avatar metadata used by publication.

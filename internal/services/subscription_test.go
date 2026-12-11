@@ -22,7 +22,7 @@ func setupSubscriptionTestDB(t *testing.T) *gorm.DB {
 		&models.User{},
 		&models.RideSubscription{},
 		&models.SubscriptionSubscriber{},
-		&models.SubscriptionNotification{},
+		&models.SubscriptionNotification{}, &NotificationPreference{},
 	)
 	assert.NoError(t, err)
 

@@ -597,7 +597,7 @@ func (s *SubscriptionSvc) GetAllSubscriptions(userID *uint) ([]models.Subscripti
 }
 
 func (s *SubscriptionSvc) SendDailyNotifications() error {
-	today := time.Now().UTC()
+	today := s.db.NowFunc().UTC()
 	weekday := strings.ToLower(today.Weekday().String())
 
 	var subscriptions []models.RideSubscription
@@ -617,10 +617,7 @@ func (s *SubscriptionSvc) SendDailyNotifications() error {
 			continue
 		}
 
-		notificationTime := departureDateTime.Add(-time.Duration(sub.NotificationTime) * time.Minute)
-
-		now := time.Now().UTC()
-		if now.Before(notificationTime) || now.After(departureDateTime) {
+		if today.Before(departureDateTime.Add(-time.Hour)) || today.After(departureDateTime) {
 			continue
 		}
 
@@ -630,9 +627,17 @@ func (s *SubscriptionSvc) SendDailyNotifications() error {
 
 		if s.notificationSvc != nil {
 			for _, subscriber := range subscribers {
+				prefs, err := notificationPreferences(s.db, subscriber.SubscriberID)
+				if err != nil {
+					return err
+				}
+				if !prefs.SubscriptionReminderEnabled ||
+					today.Before(departureDateTime.Add(-time.Duration(prefs.ReminderLeadMinutes)*time.Minute)) {
+					continue
+				}
 				// Check if notification already sent today
 				var existingNotif models.SubscriptionNotification
-				err := s.db.Where("subscription_id = ? AND subscriber_id = ? AND DATE(ride_date) = DATE(?) AND notification_sent = ?",
+				err = s.db.Where("subscription_id = ? AND subscriber_id = ? AND DATE(ride_date) = DATE(?) AND notification_sent = ?",
 					sub.ID, subscriber.SubscriberID, today, true).First(&existingNotif).Error
 
 				if err == gorm.ErrRecordNotFound {

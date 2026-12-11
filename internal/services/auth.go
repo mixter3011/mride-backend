@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -99,7 +100,7 @@ func (a *AuthSvc) SignUp(req models.SignUpReq) (*models.AuthResp, error) {
 
 func (a *AuthSvc) SignIn(req models.SignInReq) (*models.AuthResp, error) {
 	var user models.User
-	if err := a.db.Where("email = ?", req.Email).First(&user).Error; err != nil {
+	if err := a.db.Where("email = ? AND account_deleted_at IS NULL", req.Email).First(&user).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, fmt.Errorf("invalid credentials")
 		}
@@ -126,9 +127,14 @@ func (a *AuthSvc) SignIn(req models.SignInReq) (*models.AuthResp, error) {
 	return response, err
 }
 
+func (a *AuthSvc) RequireActiveAccount(ctx context.Context, userID uint) error {
+	var user models.User
+	return a.db.WithContext(ctx).Select("id").Where("account_deleted_at IS NULL").Take(&user, userID).Error
+}
+
 func (a *AuthSvc) GetUserByID(id int) (*models.User, error) {
 	var user models.User
-	if err := a.db.Where("id = ?", id).First(&user).Error; err != nil {
+	if err := a.db.Where("id = ? AND account_deleted_at IS NULL", id).First(&user).Error; err != nil {
 		return nil, err
 	}
 	return &user, nil
@@ -136,7 +142,7 @@ func (a *AuthSvc) GetUserByID(id int) (*models.User, error) {
 
 func (a *AuthSvc) GetUserProfile(id int) (*models.UserProfile, error) {
 	var profile models.UserProfile
-	if err := a.db.Model(&models.User{}).Select("*").Where("id = ?", id).Take(&profile).Error; err != nil {
+	if err := a.db.Model(&models.User{}).Select("*").Where("id = ? AND account_deleted_at IS NULL", id).Take(&profile).Error; err != nil {
 		return nil, err
 	}
 	return &profile, nil
