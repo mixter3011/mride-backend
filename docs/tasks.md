@@ -63,6 +63,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T26 | Backups and monitoring runbook: add `scripts/backup.sh` (pg_dump custom format, timestamped, 14-day retention, size check and `pg_restore --list` validation, non-zero exit on failure), a cron example, a documented restore drill into a scratch container, the offsite-copy step, and an uptime check on `/healthz` | [ ] | T20 | The script is idempotent and verified against a throwaway Postgres (CI or a documented dry run); the restore drill is in `docs/deploy-runbook.md`; no secrets in the script (credentials come from the container environment) |
 | T27 | Privacy policy and data-retention draft (for operator and legal review; not legal advice): inventory every personal data field the API stores (account, phone, locations, saved places, chat messages, notifications, device tokens, avatars, driver documents and encrypted numbers, audit logs), purposes, retention, third-party processors (Resend, Twilio, Firebase, AWS, Google Maps), user rights and the deletion path from T24; write `docs/privacy-policy-draft.md` and `docs/data-inventory.md` | [ ] | T24 | Every table and bucket prefix appears in the inventory with a retention note; the draft is clearly marked as unreviewed |
 | T28 | Store-review demo account (only if the operator approves public store submission): one allowlisted reviewer email with a fixed OTP, enabled only when `REVIEW_ACCOUNT_ENABLED=true`, rate-limited, unable to reach other users' data or create rides in real data, with audit logging and a documented kill switch | [-] | T23 | ON HOLD: security-sensitive; do not start without explicit operator approval. Tests prove the OTP bypass applies to that exact address only and that the account cannot read other users' data |
+| T30 | Rides by one user are not returned by GET /rides/nearby for another user | [x] | T09 | Reproduce both create paths, verify discovery filters, add request diagnostics, and document rollout and backfill |
 
 ### Completed
 
@@ -119,6 +120,8 @@ Full criteria, curl examples, and rollout notes are in [the completed-task archi
 Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
 
 ## Client contract changes (agent appends as it goes)
+
+- T30 `GET /rides/nearby` accepts pickup-only searches and ranks other drivers' matches by pickup distance. Send both destination coordinates for drop-off and route-deviation filtering. Long coordinate aliases and `radius_km` are accepted, with the original short names taking precedence. The radius remains in kilometers, the window defaults to 24 hours (1–168 hours), and departure must be at or after the current time with no extra lead time. Zero-price rides and rides without a verified vehicle are eligible. Both create paths already share the handler and persistence function and need the same payload. Response shape and ETag behavior are unchanged.
 
 - T24 adds `DELETE /me` with the current `password`. HTTP 204 means the account is erased and its sessions revoked. Clear local account data and tokens after that response. HTTP 403 `invalid_password` means the account is still active. Shared records retain an anonymous `Deleted user` reference. Upcoming rides and recurring subscriptions are cancelled, and affected members receive notifications. Storage cleanup runs after the database transaction and waits out already issued upload forms.
 - T24 adds `GET` and `PUT /me/notification-preferences` for `ride_activity`, `chat_messages`, `ride_reminders`, and `reminder_lead_minutes`. The lead defaults to 30 and supports 10, 15, 30, and 60. Omitted fields keep their values. The new endpoints work with FCM disabled. Existing global push and quiet-hours preferences still apply to FCM delivery.
@@ -362,6 +365,42 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Operator actions
 
+- T30 has no schema migration. Rebuild the API using the [deployment runbook](deploy-runbook.md). From a second account, smoke-test with the new ride's pickup and a window that includes its departure. Look for a matching `http_request` log with the second account's `user_id`, rounded pickup coordinates, and `result_count`. The count covers the selected result set on both 200 and 304.
+
+  ```sh
+  curl -fsS -H "Authorization: Bearer ${RIDER_TOKEN}" \
+    "${API_BASE_URL}/rides/nearby?from_lat=28.4234&from_lng=77.3056&radius=10&window_hours=48"
+  docker compose -f docker-compose.prod.yml logs --since 5m app | grep -F '"msg":"http_request"' | grep -F '"route":"/rides/nearby"'
+  ```
+
+  Existing valid rows become discoverable through the corrected query without an update. To check for older upcoming rows with drifted lifecycle values, preview the affected count after startup.
+
+  ```sh
+  docker compose -f docker-compose.prod.yml exec -T postgres sh -c \
+    'exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+  SELECT count(*) AS lifecycle_rows_to_backfill
+  FROM rides
+  WHERE departure_time >= now() AND status IN ('active', 'scheduled')
+    AND lifecycle_status IS DISTINCT FROM mride_ride_lifecycle(status);
+  SQL
+  ```
+
+  If the count is positive, confirm a fresh backup before applying the following update. Repeat in batches and preview again until the count is zero. This repairs lifecycle drift only. It preserves zero price, zero estimated duration, and NULL vehicle links.
+
+  ```sh
+  docker compose -f docker-compose.prod.yml exec -T postgres sh -c \
+    'exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+  WITH batch AS (
+      SELECT id FROM rides
+      WHERE departure_time >= now() AND status IN ('active', 'scheduled')
+        AND lifecycle_status IS DISTINCT FROM mride_ride_lifecycle(status)
+      ORDER BY id LIMIT 1000 FOR UPDATE SKIP LOCKED
+  )
+  UPDATE rides SET lifecycle_status = mride_ride_lifecycle(rides.status)
+  FROM batch WHERE rides.id = batch.id;
+  SQL
+  ```
+
 - T24 startup applies migration `000020` for deletion audit, storage cleanup and reminder preferences. Confirm a fresh backup and rebuild the API with the [deployment runbook](deploy-runbook.md). The API IAM user needs `s3:DeleteObject` on published avatars, temporary avatar uploads, driver documents, and temporary driver uploads in their respective buckets. Keep storage settings available until queues drain. Review bucket versioning and retention separately where old object versions are retained. The API logs `account deletion cleanup deferred` for failed work and retries after five minutes. Inspect the count without retrieving object keys.
 
   ```sh
@@ -506,7 +545,15 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T00] Do the live Traefik settings match the checked-in Compose definitions?
 - [T13b] Once T12 approval records are available, may the existing `POST /ride/create` also return 403 `driver_not_verified` so the legacy path enforces the same gate as `POST /rides`? **Answered.** See Operator answers for the rollout flag.
 
+- [T30] The production Flutter request was unavailable. If the smoke test still misses a ride, capture its parameter names and two-decimal coordinates with the request ID.
+
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-12 — T30 — done
+
+- Before the fix, both authenticated create paths produced active/scheduled rides with three seats, zero price and estimated duration, and a NULL vehicle link on PostgreSQL 15. A second account's `GET /rides/nearby?from_lat=28.4234&from_lng=77.3056&radius=100&window_hours=48` returned HTTP 200 with `data: []`. Adding matching destination coordinates found them. The backend treated missing destination as `0,0` and ignored long coordinate names and `radius_km`. Both requests now find the rides, and nearby access logs include caller, result count, and rounded coordinates.
+- Hypotheses checked on PostgreSQL: no positive-price, extra lead time, driver approval, verified-vehicle, legacy-only join, or lifecycle mismatch requirement. A ride leaving in two minutes was eligible, a ride 25 hours out needed an expanded window, and the original radius was already measured in kilometers. Both create paths share persistence. Build, vet, the full race suite, OpenAPI validation, and the disposable PostgreSQL regression and backfill passed.
+- Deploy and smoke-test using Operator actions. The production Flutter request remains unverified. Existing rows with canonical lifecycle values need no write. The preview/apply commands repair lifecycle drift when present.
 
 ### 2026-12-12 — T24 — done
 

@@ -69,6 +69,7 @@ type NearbyRidesReq struct {
 	RadiusKM            float64 `json:"radius_km"`
 	MaxRouteDeviationKM float64 `json:"max_route_deviation_km"`
 	WindowHours         int     `json:"window_hours"`
+	PickupOnly          bool    `json:"-"`
 }
 type RideResp struct {
 	Ride              Ride     `json:"ride"`

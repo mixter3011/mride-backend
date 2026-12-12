@@ -740,8 +740,13 @@ paths:
       description: >
         Upcoming rides the caller drives or has actively joined appear first,
         in departure order, regardless of radius, window, route deviation, or seat availability.
-        Other upcoming matches follow in ascending match-score order. At most 30 rides
-        are returned. No matches returns an empty data array.
+        Other rides must depart at or after the current time. There is no extra minimum
+        lead time. Zero-price rides are eligible. With both pickup coordinates and no
+        destination coordinates, results are matched and ranked by pickup distance.
+        Supply both destination coordinates to also filter by drop-off radius and route
+        deviation and rank by route match score. Short query names take precedence over
+        their long aliases when both are sent. At most 30 rides are returned. No
+        matches returns an empty data array.
       security:
         - bearerAuth: []
       parameters:
@@ -751,18 +756,39 @@ paths:
         - name: from_lng
           in: query
           schema: {type: number, minimum: -180, maximum: 180}
+        - name: from_latitude
+          in: query
+          description: Alias for from_lat.
+          schema: {type: number, minimum: -90, maximum: 90}
+        - name: from_longitude
+          in: query
+          description: Alias for from_lng.
+          schema: {type: number, minimum: -180, maximum: 180}
         - name: to_lat
           in: query
           schema: {type: number, minimum: -90, maximum: 90}
         - name: to_lng
           in: query
           schema: {type: number, minimum: -180, maximum: 180}
+        - name: to_latitude
+          in: query
+          description: Alias for to_lat.
+          schema: {type: number, minimum: -90, maximum: 90}
+        - name: to_longitude
+          in: query
+          description: Alias for to_lng.
+          schema: {type: number, minimum: -180, maximum: 180}
         - name: radius
           in: query
-          description: Radius in kilometers.
+          description: Radius in kilometers. Applies to pickup and to drop-off when supplied.
+          schema: {type: number, default: 10}
+        - name: radius_km
+          in: query
+          description: Alias for radius.
           schema: {type: number, default: 10}
         - name: max_route_deviation_km
           in: query
+          description: Maximum pickup deviation from the route when a destination is supplied.
           schema: {type: number, default: 3}
         - name: window_hours
           in: query
