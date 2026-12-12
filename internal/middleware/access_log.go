@@ -36,6 +36,12 @@ func ConfigureTrustedProxies(router *gin.Engine, value string) error {
 	return router.SetTrustedProxies(addresses)
 }
 
+const nearbyLogFieldsKey = "nearby_log_fields"
+
+func SetNearbyLogFields(c *gin.Context, fields []slog.Attr) {
+	c.Set(nearbyLogFieldsKey, fields)
+}
+
 func AccessLog(logger *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		started := time.Now()
@@ -44,13 +50,22 @@ func AccessLog(logger *slog.Logger) gin.HandlerFunc {
 
 		c.Next()
 
-		logger.Info("http_request",
-			"request_id", requestID,
-			"client_ip", c.ClientIP(),
-			"method", c.Request.Method,
-			"route", c.FullPath(),
-			"status", c.Writer.Status(),
-			"duration_ms", time.Since(started).Milliseconds(),
-		)
+		fields := []slog.Attr{
+			slog.String("request_id", requestID),
+			slog.String("client_ip", c.ClientIP()),
+			slog.String("method", c.Request.Method),
+			slog.String("route", c.FullPath()),
+			slog.Int("status", c.Writer.Status()),
+			slog.Int64("duration_ms", time.Since(started).Milliseconds()),
+		}
+		if c.Request.Method == "GET" && c.FullPath() == "/rides/nearby" {
+			if userID := c.GetInt("user_id"); userID > 0 {
+				fields = append(fields, slog.Int("user_id", userID))
+			}
+			nearby, _ := c.Get(nearbyLogFieldsKey)
+			attrs, _ := nearby.([]slog.Attr)
+			fields = append(fields, attrs...)
+		}
+		logger.LogAttrs(c.Request.Context(), slog.LevelInfo, "http_request", fields...)
 	}
 }

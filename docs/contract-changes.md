@@ -51,6 +51,7 @@ All changes shipped through T20 are backwards compatible for existing Flutter bu
 - **Avatars (T07):** Added `POST /me/avatar/upload-url`, `POST /me/avatar/confirm`, `DELETE /me/avatar`, and nullable `avatar_url` across user, ride, subscription, and chat payloads. Optional `AVATAR_REQUIRED=true` gate returns `403 avatar_required` on ride create/join (default `false`).
 - **Rides (T02, T03, T05, T09, T13, T16a, T16b, T16e):**
   - `GET /rides/nearby` puts caller's upcoming rides first (`my_role`, `my_status`), adds `window_hours`, `heading_deg`, `distance_m`, `is_live=false`, cap 30, `ETag`/`If-None-Match` (`304`).
+  - Nearby discovery accepts pickup-only queries and the aliases `from_latitude`, `from_longitude`, `to_latitude`, `to_longitude`, and `radius_km`. Pickup-only results are ranked by pickup distance. The default window is 24 hours and there is no lead time beyond departure being at or after the current time. Zero-price rides are eligible.
   - Added `GET /rides/history` with cursor pagination (`role=created|joined`).
   - Added `POST /rides` alias for `POST /ride/create`. Optional `REQUIRE_DRIVER_VERIFICATION=true` gate returns `403 driver_not_verified` (default `false`).
   - Added `GET /rides/{id}/driver-verification` (passenger-only safe summary with `verified`, `vehicle_model`, `masked_plate`, and optional `*_expires_on` dates).

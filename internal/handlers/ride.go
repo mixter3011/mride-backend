@@ -6,11 +6,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"mride-backend/internal/middleware"
 	"mride-backend/internal/models"
 	"mride-backend/internal/services"
 	"mride-backend/internal/utils"
@@ -236,27 +238,40 @@ func (h *RideHandler) SearchRides(c *gin.Context) {
 
 func (h *RideHandler) GetNearbyRides(c *gin.Context) {
 	req := models.NearbyRidesReq{RadiusKM: 10}
+	var pickupCoordinates, destinationCoordinates int
+	logFields := make([]slog.Attr, 0, 5)
 	for _, field := range []struct {
-		name  string
-		value *float64
-		max   float64
+		name, alias string
+		value       *float64
+		max         float64
+		coordinates *int
 	}{
-		{"from_lat", &req.FromLatitude, 90},
-		{"from_lng", &req.FromLongitude, 180},
-		{"to_lat", &req.ToLatitude, 90},
-		{"to_lng", &req.ToLongitude, 180},
-		{"radius", &req.RadiusKM, math.MaxFloat64},
-		{"max_route_deviation_km", &req.MaxRouteDeviationKM, math.MaxFloat64},
+		{"from_lat", "from_latitude", &req.FromLatitude, 90, &pickupCoordinates},
+		{"from_lng", "from_longitude", &req.FromLongitude, 180, &pickupCoordinates},
+		{"to_lat", "to_latitude", &req.ToLatitude, 90, &destinationCoordinates},
+		{"to_lng", "to_longitude", &req.ToLongitude, 180, &destinationCoordinates},
+		{"radius", "radius_km", &req.RadiusKM, math.MaxFloat64, nil},
+		{"max_route_deviation_km", "", &req.MaxRouteDeviationKM, math.MaxFloat64, nil},
 	} {
-		if raw, ok := c.GetQuery(field.name); ok {
+		raw, ok := c.GetQuery(field.name)
+		if !ok && field.alias != "" {
+			raw, ok = c.GetQuery(field.alias)
+		}
+		if ok {
 			value, err := strconv.ParseFloat(raw, 64)
 			if err != nil || math.IsNaN(value) || math.Abs(value) > field.max {
 				utils.ErrJSON(c, http.StatusBadRequest, "Invalid "+field.name)
 				return
 			}
 			*field.value = value
+			if field.coordinates != nil {
+				*field.coordinates++
+				logFields = append(logFields, slog.Float64(field.name, math.Round(value*100)/100))
+			}
 		}
 	}
+	req.PickupOnly = pickupCoordinates == 2 && destinationCoordinates == 0
+	middleware.SetNearbyLogFields(c, logFields)
 	if req.RadiusKM <= 0 {
 		req.RadiusKM = 10
 	}
@@ -282,6 +297,7 @@ func (h *RideHandler) GetNearbyRides(c *gin.Context) {
 		utils.ErrJSON(c, http.StatusInternalServerError, "Failed to encode nearby rides")
 		return
 	}
+	middleware.SetNearbyLogFields(c, append(logFields, slog.Int("result_count", len(rides))))
 
 	digest := sha256.Sum256(body)
 	etag := "\"" + hex.EncodeToString(digest[:]) + "\""

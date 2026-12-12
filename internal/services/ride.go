@@ -363,10 +363,14 @@ func (r *RideSvc) GetNearbyRides(userID uint, req models.NearbyRidesReq) ([]mode
 
 	now := time.Now()
 	fromBox, fromArgs := nearbyBox("from", req.FromLatitude, req.FromLongitude, req.RadiusKM)
-	toBox, toArgs := nearbyBox("to", req.ToLatitude, req.ToLongitude, req.RadiusKM)
-	match := "(departure_time <= ? AND " + fromBox + " AND " + toBox + ")"
+	match := "departure_time <= ? AND " + fromBox
 	args := append([]any{now.Add(time.Duration(req.WindowHours) * time.Hour)}, fromArgs...)
-	args = append(args, toArgs...)
+	if !req.PickupOnly {
+		toBox, toArgs := nearbyBox("to", req.ToLatitude, req.ToLongitude, req.RadiusKM)
+		match += " AND " + toBox
+		args = append(args, toArgs...)
+	}
+	match = "(" + match + ")"
 	if userID != 0 {
 		membership := r.db.Model(&models.RidePassenger{}).Select("1").
 			Where("ride_passengers.ride_id = rides.id AND passenger_id = ? AND status = ?", userID, "active")
@@ -411,10 +415,16 @@ func (r *RideSvc) GetNearbyRides(userID uint, req models.NearbyRidesReq) ([]mode
 			response.MyRole, response.MyStatus = "passenger", "active"
 		}
 
-		ms := CalculateMatchScore(
-			req.FromLatitude, req.FromLongitude, req.ToLatitude, req.ToLongitude,
-			ride.FromLatitude, ride.FromLongitude, ride.ToLatitude, ride.ToLongitude,
-		)
+		var ms MatchScore
+		if req.PickupOnly {
+			ms.PickupDistance = haversineDistance(req.FromLatitude, req.FromLongitude, ride.FromLatitude, ride.FromLongitude)
+			ms.Score = ms.PickupDistance
+		} else {
+			ms = CalculateMatchScore(
+				req.FromLatitude, req.FromLongitude, req.ToLatitude, req.ToLongitude,
+				ride.FromLatitude, ride.FromLongitude, ride.ToLatitude, ride.ToLongitude,
+			)
+		}
 		withinRadius := ms.PickupDistance <= req.RadiusKM && ms.DropoffDistance <= req.RadiusKM
 		if response.MyRole == "" && (!withinRadius || ms.RouteDeviation > req.MaxRouteDeviationKM) {
 			continue
