@@ -45,7 +45,7 @@ func (ConnectionLog) TableName() string {
 
 type WebSocketSvc struct {
 	db             *gorm.DB
-	clients        map[int]*Client
+	clients        map[int]map[*Client]struct{}
 	clientsMux     sync.RWMutex
 	draining       atomic.Bool
 	upgrader       websocket.Upgrader
@@ -57,7 +57,10 @@ type Client struct {
 	conn         *websocket.Conn
 	userID       int
 	connectionID uint
+	logID        uint
 	send         chan WSMessage
+	resync       chan struct{}
+	resyncOnce   sync.Once
 	ctx          context.Context
 	cancel       context.CancelFunc
 	lastPong     time.Time
@@ -78,6 +81,7 @@ const (
 	pongWait          = 60 * time.Second
 	pingPeriod        = (pongWait * 9) / 10
 	maxMessageSize    = 512
+	sendQueueSize     = 256
 	rateLimit         = 5 * time.Second
 	closeTokenExpired = 4401
 )
@@ -98,7 +102,7 @@ func NewWebSocketSvc(db *gorm.DB) *WebSocketSvc {
 
 	return &WebSocketSvc{
 		db:          db,
-		clients:     make(map[int]*Client),
+		clients:     make(map[int]map[*Client]struct{}),
 		rateLimiter: make(map[string]time.Time),
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool {
@@ -152,15 +156,9 @@ func (ws *WebSocketSvc) HandleConnection(w http.ResponseWriter, r *http.Request,
 		_ = conn.Close()
 		return
 	}
-	if existing := ws.clients[userID]; existing != nil {
-		existing.cleanup(ws)
-		delete(ws.clients, userID)
-	}
-
 	now := time.Now()
 	var userConn UserConnection
-	// Serialize registration in the single API instance. This also supports
-	// schemas where the index on user_id is non-unique.
+	// Keep one presence row per user and record each socket in connection_logs.
 	err = ws.db.Where(&UserConnection{UserID: userID}).Assign(UserConnection{
 		IP:          clientIP,
 		ConnectedAt: now,
@@ -194,7 +192,9 @@ func (ws *WebSocketSvc) HandleConnection(w http.ResponseWriter, r *http.Request,
 		conn:         conn,
 		userID:       userID,
 		connectionID: connectionID,
-		send:         make(chan WSMessage, 256),
+		logID:        connLog.ID,
+		send:         make(chan WSMessage, sendQueueSize),
+		resync:       make(chan struct{}),
 		ctx:          ctx,
 		cancel:       cancel,
 		lastPong:     now,
@@ -215,7 +215,10 @@ func (ws *WebSocketSvc) HandleConnection(w http.ResponseWriter, r *http.Request,
 		},
 	}
 
-	ws.clients[userID] = client
+	if ws.clients[userID] == nil {
+		ws.clients[userID] = make(map[*Client]struct{})
+	}
+	ws.clients[userID][client] = struct{}{}
 
 	go client.writePump(ws)
 	go client.readPump(ws)
@@ -242,20 +245,11 @@ func (ws *WebSocketSvc) checkRateLimit(clientIP string) bool {
 	return true
 }
 
-func (c *Client) cleanup(ws *WebSocketSvc) {
-	c.cleanupWithContext(context.Background(), ws)
-}
-
-func (c *Client) cleanupWithContext(ctx context.Context, ws *WebSocketSvc) {
+func (c *Client) cleanup(ctx context.Context, ws *WebSocketSvc, lastConnection bool) {
 	log.Printf("[DEBUG] Starting cleanup for user %d", c.userID)
 
 	c.cancel()
 	log.Printf("[DEBUG] Context cancelled for user %d", c.userID)
-
-	if c.send != nil {
-		close(c.send)
-		log.Printf("[DEBUG] Send channel closed for user %d", c.userID)
-	}
 
 	if c.conn != nil {
 		if err := c.conn.Close(); err != nil {
@@ -270,26 +264,17 @@ func (c *Client) cleanupWithContext(ctx context.Context, ws *WebSocketSvc) {
 	log.Printf("[DEBUG] Calculated session duration for user %d: %d seconds", c.userID, duration)
 
 	db := ws.db.WithContext(ctx)
-	result := db.Model(&UserConnection{}).Where("id = ?", c.connectionID).
-		Updates(map[string]interface{}{
-			"is_active": false,
-			"last_pong": c.lastPong,
-		})
-	if result.Error != nil {
-		log.Printf("[ERROR] Failed to update UserConnection for user %d: %v", c.userID, result.Error)
-	} else {
-		log.Printf("[DEBUG] Updated UserConnection (rows affected: %d) for user %d", result.RowsAffected, c.userID)
+	if lastConnection {
+		if err := db.Model(&UserConnection{}).Where("id = ?", c.connectionID).Update("is_active", false).Error; err != nil {
+			log.Printf("[ERROR] Failed to update UserConnection for user %d: %v", c.userID, err)
+		}
 	}
-
-	result = db.Model(&ConnectionLog{}).Where("user_id = ? AND disconnected_at IS NULL", c.userID).
-		Updates(map[string]interface{}{
-			"disconnected_at": &disconnectedAt,
-			"duration":        &duration,
-		})
-	if result.Error != nil {
-		log.Printf("[ERROR] Failed to update ConnectionLog for user %d: %v", c.userID, result.Error)
-	} else {
-		log.Printf("[DEBUG] Updated ConnectionLog (rows affected: %d) for user %d", result.RowsAffected, c.userID)
+	if c.logID != 0 {
+		err := db.Model(&ConnectionLog{}).Where("id = ?", c.logID).
+			Updates(map[string]interface{}{"disconnected_at": disconnectedAt, "duration": duration}).Error
+		if err != nil {
+			log.Printf("[ERROR] Failed to update ConnectionLog for user %d: %v", c.userID, err)
+		}
 	}
 
 	log.Printf("[DEBUG] Cleanup completed for user %d", c.userID)
@@ -313,7 +298,7 @@ func (c *Client) readPump(ws *WebSocketSvc) {
 		log.Printf("[DEBUG] Received pong from user %d", c.userID)
 		ws.clientsMux.Lock()
 		defer ws.clientsMux.Unlock()
-		if ws.clients[c.userID] != c {
+		if _, connected := ws.clients[c.userID][c]; !connected {
 			return context.Canceled
 		}
 		c.lastPong = time.Now()
@@ -373,6 +358,10 @@ func (c *Client) writePump(ws *WebSocketSvc) {
 			_ = c.conn.WriteControl(websocket.CloseMessage,
 				websocket.FormatCloseMessage(closeTokenExpired, "access token expired"), time.Now().Add(writeWait))
 			return
+		case <-c.resync:
+			_ = c.conn.WriteControl(websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "resync required"), time.Now().Add(writeWait))
+			return
 		case message, ok := <-c.send:
 			if err := c.conn.SetWriteDeadline(time.Now().Add(writeWait)); err != nil {
 				log.Printf("[ERROR] Failed to set write deadline for user %d: %v", c.userID, err)
@@ -412,13 +401,12 @@ func (c *Client) writePump(ws *WebSocketSvc) {
 	}
 }
 
-// DisconnectUser closes the active connection after committed account deletion.
+// DisconnectUser closes all active connections after committed account deletion.
 func (ws *WebSocketSvc) DisconnectUser(userID int) {
 	ws.clientsMux.Lock()
 	defer ws.clientsMux.Unlock()
-	if client := ws.clients[userID]; client != nil {
-		client.cleanup(ws)
-		delete(ws.clients, userID)
+	for client := range ws.clients[userID] {
+		ws.removeClientLocked(context.Background(), client)
 	}
 }
 
@@ -426,46 +414,62 @@ func (ws *WebSocketSvc) removeClient(client *Client) {
 	ws.clientsMux.Lock()
 	defer ws.clientsMux.Unlock()
 
-	if ws.clients[client.userID] == client {
-		client.cleanup(ws)
-		delete(ws.clients, client.userID)
-		log.Printf("User %d disconnected from WebSocket (IP: %s)", client.userID, client.ip)
+	ws.removeClientLocked(context.Background(), client)
+}
+
+func (ws *WebSocketSvc) removeClientLocked(ctx context.Context, client *Client) {
+	connections := ws.clients[client.userID]
+	if _, connected := connections[client]; !connected {
+		return
 	}
+	delete(connections, client)
+	lastConnection := len(connections) == 0
+	if lastConnection {
+		delete(ws.clients, client.userID)
+	}
+	client.cleanup(ctx, ws, lastConnection)
 }
 
 func (ws *WebSocketSvc) SendToUser(userID int, message WSMessage) error {
 	ws.clientsMux.RLock()
-	client, exists := ws.clients[userID]
-	if !exists {
-		ws.clientsMux.RUnlock()
-		return nil
-	}
-
-	select {
-	case client.send <- message:
-		ws.clientsMux.RUnlock()
-	default:
-		ws.clientsMux.RUnlock()
-		ws.removeClient(client)
+	defer ws.clientsMux.RUnlock()
+	for client := range ws.clients[userID] {
+		client.enqueue(message)
 	}
 	return nil
+}
+
+func (c *Client) enqueue(message WSMessage) {
+	select {
+	case <-c.resync:
+		return
+	default:
+	}
+	select {
+	case c.send <- message:
+	default:
+		c.requestResync()
+	}
+}
+
+func (c *Client) requestResync() {
+	c.resyncOnce.Do(func() { close(c.resync) })
 }
 
 func (ws *WebSocketSvc) IsUserOnline(userID int) bool {
 	ws.clientsMux.RLock()
 	defer ws.clientsMux.RUnlock()
 
-	client, exists := ws.clients[userID]
-	if !exists {
-		return false
-	}
+	return hasRecentPong(ws.clients[userID])
+}
 
-	if time.Since(client.lastPong) > pongWait {
-		go ws.removeClient(client)
-		return false
+func hasRecentPong(connections map[*Client]struct{}) bool {
+	for client := range connections {
+		if time.Since(client.lastPong) <= pongWait {
+			return true
+		}
 	}
-
-	return true
+	return false
 }
 
 func (ws *WebSocketSvc) GetOnlineUsers() []int {
@@ -473,8 +477,8 @@ func (ws *WebSocketSvc) GetOnlineUsers() []int {
 	defer ws.clientsMux.RUnlock()
 
 	users := make([]int, 0, len(ws.clients))
-	for userID, client := range ws.clients {
-		if time.Since(client.lastPong) <= pongWait {
+	for userID, connections := range ws.clients {
+		if hasRecentPong(connections) {
 			users = append(users, userID)
 		}
 	}
@@ -537,16 +541,19 @@ func (ws *WebSocketSvc) Shutdown() {
 	defer ws.clientsMux.Unlock()
 
 	deadline := time.Now().Add(time.Second)
-	for _, client := range ws.clients {
-		if client.conn != nil {
-			closeForShutdown(client.conn, deadline)
+	for _, connections := range ws.clients {
+		for client := range connections {
+			if client.conn != nil {
+				closeForShutdown(client.conn, deadline)
+			}
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	for userID, client := range ws.clients {
-		client.cleanupWithContext(ctx, ws)
-		delete(ws.clients, userID)
+	for _, connections := range ws.clients {
+		for client := range connections {
+			ws.removeClientLocked(ctx, client)
+		}
 	}
 
 	log.Println("WebSocket service shutdown complete")

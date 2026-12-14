@@ -19,6 +19,8 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 - [T25] Traefik lives in its own Compose project (`docker-compose.traefik.yml`). Never run the prod Compose file with `--remove-orphans`. The Firebase service-account file lives at the repository root as `firebase-mridefront.json`, is gitignored and dockerignored, and is mounted read-only at `/run/secrets/firebase.json`.
 - [T28] On hold; not needed for TestFlight-internal or Play-internal testing.
 - Execution order for the remaining work: T22, T23, T24, T25, T26, T27. T21 and T28 stay on hold until the operator approves them.
+- [T29 amendment] The ride detail and roster must include `phone` for confirmed co-travellers only: the driver sees each passenger's phone, each joined passenger sees the driver's phone, and nobody else ever receives a phone number. `phone` may be null (optional since T23). Never log phone numbers. Mention it in `docs/privacy-policy-draft.md` (T27).
+- [Order] T31, T29, T32, then T26, T27, T25. T21 and T28 stay on hold.
 
 ## Tasks
 
@@ -64,6 +66,12 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T27 | Privacy policy and data-retention draft (for operator and legal review; not legal advice): inventory every personal data field the API stores (account, phone, locations, saved places, chat messages, notifications, device tokens, avatars, driver documents and encrypted numbers, audit logs), purposes, retention, third-party processors (Resend, Twilio, Firebase, AWS, Google Maps), user rights and the deletion path from T24; write `docs/privacy-policy-draft.md` and `docs/data-inventory.md` | [ ] | T24 | Every table and bucket prefix appears in the inventory with a retention note; the draft is clearly marked as unreviewed |
 | T28 | Store-review demo account (only if the operator approves public store submission): one allowlisted reviewer email with a fixed OTP, enabled only when `REVIEW_ACCOUNT_ENABLED=true`, rate-limited, unable to reach other users' data or create rides in real data, with audit logging and a documented kill switch | [-] | T23 | ON HOLD: security-sensitive; do not start without explicit operator approval. Tests prove the OTP bypass applies to that exact address only and that the account cannot read other users' data |
 | T30 | Rides by one user are not returned by GET /rides/nearby for another user | [x] | T09 | Reproduce both create paths, verify discovery filters, add request diagnostics, and document rollout and backfill |
+| T31 | Realtime events over the existing `/ws` connection (document in `docs/realtime-events.md`). (1) `ride_changed` `{reason: created\|joined\|left\|cancelled\|updated, ride_id}` broadcast to every connected user except the actor, carrying no personal data (clients refetch); emitted from BOTH create paths and from join, leave and cancel. (2) `notification` `{notification, unread_count}` sent to the recipient's connections whenever a notification row is created. (3) `chat_message` `{chat_kind: ride\|subscription, chat_id, message}` sent to the chat's other participants; accept an optional `client_msg_id` on send and echo it back so the sender can reconcile an optimistic message; also send `unread_counts` updates. (4) Multiple connections per user, per-connection bounded send queue with drop-and-resync on overflow, heartbeat, graceful shutdown (1001). | [~] | T31a–T31d | Integration tests with in-process WebSocket clients for each event and for two users; events fire from both create paths; no event leaks another user's data; `openapi.yaml`/docs describe the schema; load test of 200 idle connections on the 2 GB droplet profile documented |
+| T31a | Support several sockets per user, bounded delivery, overflow resync, heartbeat and graceful shutdown | [x] | — | Multi-device and cross-user integration tests, connection tracking, queue overflow, event schemas, and documented 200-socket profile |
+| T31b | Emit committed `ride_changed` events | [ ] | T31a | Cover both create paths, join, leave, cancel and ride updates. Exclude all actor sockets and skip idempotent replays |
+| T31c | Publish recipient-only notification rows and unread counts | [ ] | T31a | Cover each producer and preserve the installed-client payload during rollout |
+| T31d | Publish typed ride and subscription chat events, `client_msg_id` acknowledgements and unread updates | [ ] | T31a, T31c | Preserve existing chat payloads during rollout and cover cross-chat authorization |
+| T32 | Push delivery audit and fixes (Android heads-up banners and iOS foreground). Verify the Firebase init and fail loudly at startup when credentials are missing while `ENV=production`. Token registration upserts per device and platform. Build messages with a `notification` block plus `data` (`type`, `notification_id`, `ride_id`/`chat_id`, deep link). Android: `priority=high`, `channel_id=mride_default`. iOS: `apns-priority=10`, `sound=default`, `thread-id` per ride or chat, `badge` = unread count. Log per-send results (sent, failed, unregistered tokens pruned). Add an operator-only endpoint behind the admin allowlist that sends a test push to the caller's own devices | [ ] | T31 | Tests with a fake FCM client for each payload field and pruning; startup fails in production without credentials; the test endpoint is admin-only; Operator actions list how to verify with a real device |
 
 ### Completed
 
@@ -120,6 +128,8 @@ Full criteria, curl examples, and rollout notes are in [the completed-task archi
 Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
 
 ## Client contract changes (agent appends as it goes)
+
+- T31a allows the existing WebSocket to accept multiple concurrent devices per account. A socket that falls behind closes with `1013` and `resync required`. On reconnect, refetch server state. See the [event schemas and recovery instructions](realtime-events.md).
 
 - T30 `GET /rides/nearby` accepts pickup-only searches and ranks other drivers' matches by pickup distance. Send both destination coordinates for drop-off and route-deviation filtering. Long coordinate aliases and `radius_km` are accepted, with the original short names taking precedence. The radius remains in kilometers, the window defaults to 24 hours (1–168 hours), and departure must be at or after the current time with no extra lead time. Zero-price rides and rides without a verified vehicle are eligible. Both create paths already share the handler and persistence function and need the same payload. Response shape and ETag behavior are unchanged.
 
@@ -365,6 +375,18 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Operator actions
 
+- T31a has no schema or Traefik change. After following the backup step in the [deployment runbook](deploy-runbook.md), rebuild the API. Open two sockets for the same test account and verify that both receive `connected` and the same account-scoped event. Use two networks or stagger connections by five seconds. Run the [200-socket profile](realtime-events.md#200-idle-sockets-on-a-2-gib-profile) on a disposable Linux host before accepting the capacity result.
+
+  ```sh
+  docker compose -f docker-compose.prod.yml up -d --build app
+  curl --http1.1 -iN --max-time 3 \
+    -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+    -H 'Sec-WebSocket-Version: 13' -H "Sec-WebSocket-Key: $(openssl rand -base64 16)" \
+    -H "Authorization: Bearer ${ACCESS_TOKEN}" "${API_BASE_URL}/ws"
+  ```
+
+  Expect HTTP 101 and an initial WebSocket frame. Use WebSocket clients for the two-device delivery check.
+
 - T30 has no schema migration. Rebuild the API using the [deployment runbook](deploy-runbook.md). From a second account, smoke-test with the new ride's pickup and a window that includes its departure. Look for a matching `http_request` log with the second account's `user_id`, rounded pickup coordinates, and `result_count`. The count covers the selected result set on both 200 and 304.
 
   ```sh
@@ -547,7 +569,15 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 - [T30] The production Flutter request was unavailable. If the smoke test still misses a ride, capture its parameter names and two-decimal coordinates with the request ID.
 
+- [T29] The phone-sharing amendment is recorded under Operator answers, but the task table has no T29 row. Supply the original T29 scope and acceptance criteria before that task starts.
+
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-14 — T31a — done
+
+- Reproduced the second `GET /ws` connection closing the first with abnormal close `1006`. The backend replaced the socket in a one-client-per-user map. Each account now has one queue per socket, with scoped delivery, close `1013` on overflow, and independent connection history. Heartbeat, access-token expiry and shutdown close `1001` remain supported.
+- T31 remains in progress. Next is T31b for committed ride events, followed by T31c and T31d. Realtime event schemas and deployment steps are recorded above. T29 has an amendment but no task row.
+- Build, vet, the full race suite and the OpenAPI route contract check passed. The OCR insurance fixture needed isolated local Fontconfig settings. The local 200-socket test passed after 70 seconds idle, and the documented 2 GiB Linux profile remains for operator verification because Docker was unavailable.
 
 ### 2026-12-12 — T30 — done
 

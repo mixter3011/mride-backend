@@ -2,8 +2,10 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -35,7 +37,7 @@ func TestNewWebSocketSvc(t *testing.T) {
 	assert.NotNil(t, ws.rateLimiter)
 }
 
-func TestWebSocketReconnectOnFreshSchema(t *testing.T) {
+func TestWebSocketMultipleConnections(t *testing.T) {
 	db := setupWebSocketTestDB(t)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
@@ -45,7 +47,12 @@ func TestWebSocketReconnectOnFreshSchema(t *testing.T) {
 	defer ws.Shutdown()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ws.HandleConnection(w, r, 1, r.URL.Query().Get("fixture_ip"), time.Time{})
+		ip := r.URL.Query().Get("fixture_ip")
+		userID := 1
+		if ip == "192.0.2.3" {
+			userID = 2
+		}
+		ws.HandleConnection(w, r, userID, ip, time.Time{})
 	}))
 	defer server.Close()
 	endpoint := "ws" + strings.TrimPrefix(server.URL, "http")
@@ -66,18 +73,126 @@ func TestWebSocketReconnectOnFreshSchema(t *testing.T) {
 	second := dial("192.0.2.2")
 	require.NoError(t, second.ReadJSON(&message))
 	require.Equal(t, "connected", message.Type)
-	_, _, err = first.ReadMessage()
-	require.Error(t, err)
+	other := dial("192.0.2.3")
+	require.NoError(t, other.ReadJSON(&message))
+	require.Equal(t, "connected", message.Type)
 
 	require.NoError(t, ws.SendToUser(1, WSMessage{Type: "fixture"}))
+	require.NoError(t, ws.SendToUser(2, WSMessage{Type: "other_user_fixture"}))
+	require.NoError(t, first.ReadJSON(&message))
+	require.Equal(t, "fixture", message.Type)
 	require.NoError(t, second.ReadJSON(&message))
 	require.Equal(t, "fixture", message.Type)
+	require.NoError(t, other.ReadJSON(&message))
+	require.Equal(t, "other_user_fixture", message.Type)
 
-	var rows []UserConnection
-	require.NoError(t, db.Find(&rows).Error)
-	require.Len(t, rows, 1)
-	require.True(t, rows[0].IsActive)
-	require.Equal(t, "192.0.2.2", rows[0].IP)
+	// Queue overflow requests a resync on just the affected device.
+	ws.clientsMux.RLock()
+	for client := range ws.clients[1] {
+		if client.ip == "192.0.2.1" {
+			client.requestResync()
+		}
+	}
+	ws.clientsMux.RUnlock()
+	_, _, err = first.ReadMessage()
+	require.True(t, websocket.IsCloseError(err, websocket.CloseTryAgainLater), "%v", err)
+	require.Eventually(t, func() bool {
+		var count int64
+		return db.Model(&ConnectionLog{}).Where("user_id = ? AND disconnected_at IS NOT NULL", 1).Count(&count).Error == nil && count == 1
+	}, time.Second, 10*time.Millisecond)
+	require.True(t, ws.IsUserOnline(1))
+	require.ElementsMatch(t, []int{1, 2}, ws.GetOnlineUsers())
+	require.NoError(t, ws.SendToUser(1, WSMessage{Type: "remaining_device"}))
+	require.NoError(t, second.ReadJSON(&message))
+	require.Equal(t, "remaining_device", message.Type)
+
+	var presence UserConnection
+	require.NoError(t, db.Where("user_id = ?", 1).Take(&presence).Error)
+	require.True(t, presence.IsActive)
+	require.Equal(t, "192.0.2.2", presence.IP)
+	ws.DisconnectUser(1)
+	require.False(t, ws.IsUserOnline(1))
+	require.True(t, ws.IsUserOnline(2))
+	require.NoError(t, db.First(&presence, presence.ID).Error)
+	require.False(t, presence.IsActive)
+}
+
+func TestWebSocketBoundedSendQueue(t *testing.T) {
+	slow := &Client{send: make(chan WSMessage, 1), resync: make(chan struct{})}
+	healthy := &Client{send: make(chan WSMessage, 2), resync: make(chan struct{})}
+	ws := &WebSocketSvc{clients: map[int]map[*Client]struct{}{1: {slow: {}, healthy: {}}}}
+
+	require.NoError(t, ws.SendToUser(1, WSMessage{Type: "first"}))
+	require.NoError(t, ws.SendToUser(1, WSMessage{Type: "second"}))
+	require.Len(t, slow.send, 1)
+	require.Len(t, healthy.send, 2)
+	require.Equal(t, "first", (<-slow.send).Type)
+	require.Equal(t, "first", (<-healthy.send).Type)
+	require.Equal(t, "second", (<-healthy.send).Type)
+	select {
+	case <-slow.resync:
+	default:
+		t.Fatal("queue overflow did not request resync")
+	}
+	require.NoError(t, ws.SendToUser(1, WSMessage{Type: "third"}))
+	require.Empty(t, slow.send)
+	require.Len(t, healthy.send, 1)
+	require.Equal(t, "third", (<-healthy.send).Type)
+}
+
+func TestWebSocket200IdleConnections(t *testing.T) {
+	db := setupWebSocketTestDB(t)
+	conn, err := db.DB()
+	require.NoError(t, err)
+	conn.SetMaxOpenConns(1)
+	defer conn.Close()
+	ws := NewWebSocketSvc(db)
+	defer ws.Shutdown()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws.HandleConnection(w, r, 1, r.URL.Query().Get("fixture_ip"), time.Time{})
+	}))
+	defer server.Close()
+
+	clients := make([]*websocket.Conn, 0, 200)
+	for i := range cap(clients) {
+		endpoint := fmt.Sprintf("ws%s?fixture_ip=192.0.2.%d", strings.TrimPrefix(server.URL, "http"), i+1)
+		client, _, err := websocket.DefaultDialer.Dial(endpoint, nil)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = client.Close() })
+		require.NoError(t, client.SetReadDeadline(time.Now().Add(5*time.Second)))
+		var message WSMessage
+		require.NoError(t, client.ReadJSON(&message))
+		require.Equal(t, "connected", message.Type)
+		clients = append(clients, client)
+	}
+	require.Equal(t, []int{1}, ws.GetOnlineUsers())
+	var idleTime time.Duration
+	if os.Getenv("MRIDE_WS_IDLE_PROFILE") == "1" {
+		idleTime = 70 * time.Second // Hold through the first ping and past the initial read deadline.
+	}
+	received := make(chan error, len(clients))
+	for i, client := range clients {
+		require.NoError(t, client.SetReadDeadline(time.Now().Add(idleTime+10*time.Second)))
+		go func() {
+			var message WSMessage
+			err := client.ReadJSON(&message) // The reader handles ping/pong while idle.
+			if err == nil && message.Type != "fixture" {
+				err = fmt.Errorf("socket %d received event %q", i, message.Type)
+			}
+			received <- err
+		}()
+	}
+	time.Sleep(idleTime)
+	require.NoError(t, ws.SendToUser(1, WSMessage{Type: "fixture"}))
+	for range clients {
+		require.NoError(t, <-received)
+	}
+	t.Logf("%d sockets received the event after %s idle", len(clients), idleTime)
+	ws.Shutdown()
+	for _, client := range clients {
+		_, _, err := client.ReadMessage()
+		require.True(t, websocket.IsCloseError(err, websocket.CloseGoingAway), "%v", err)
+	}
 }
 
 func TestWebSocketSvc_IsUserOnline(t *testing.T) {
@@ -93,7 +208,7 @@ func TestWebSocketSvc_IsUserOnline(t *testing.T) {
 		ctx:      ctx,
 		cancel:   cancel,
 	}
-	ws.clients[1] = client
+	ws.clients[1] = map[*Client]struct{}{client: {}}
 
 	assert.True(t, ws.IsUserOnline(1))
 
@@ -120,7 +235,7 @@ func TestWebSocketSvc_SendToUser(t *testing.T) {
 		ctx:      ctx,
 		cancel:   cancel,
 	}
-	ws.clients[1] = client
+	ws.clients[1] = map[*Client]struct{}{client: {}}
 
 	err = ws.SendToUser(1, message)
 	assert.NoError(t, err)
@@ -152,7 +267,7 @@ func TestWebSocketSvc_GetOnlineUsers(t *testing.T) {
 			ctx:      ctx,
 			cancel:   cancel,
 		}
-		ws.clients[i] = client
+		ws.clients[i] = map[*Client]struct{}{client: {}}
 		defer cancel()
 	}
 
@@ -163,7 +278,7 @@ func TestWebSocketSvc_GetOnlineUsers(t *testing.T) {
 		ctx:      ctx,
 		cancel:   cancel,
 	}
-	ws.clients[4] = staleClient
+	ws.clients[4] = map[*Client]struct{}{staleClient: {}}
 	defer cancel()
 
 	users = ws.GetOnlineUsers()
@@ -327,7 +442,7 @@ func TestWebSocketSvc_Shutdown(t *testing.T) {
 			cancel:       cancel,
 			connectedAt:  time.Now(),
 		}
-		ws.clients[i] = client
+		ws.clients[i] = map[*Client]struct{}{client: {}}
 		clients[i-1] = client
 	}
 
@@ -430,6 +545,7 @@ func TestClient_Cleanup(t *testing.T) {
 	client := &Client{
 		userID:       1,
 		connectionID: userConn.ID,
+		logID:        connLog.ID,
 		ctx:          ctx,
 		cancel:       cancel,
 		connectedAt:  time.Now(),
@@ -437,7 +553,7 @@ func TestClient_Cleanup(t *testing.T) {
 		conn:         nil,
 	}
 
-	client.cleanup(ws)
+	client.cleanup(context.Background(), ws, true)
 
 	var updatedConn UserConnection
 	db.First(&updatedConn, userConn.ID)

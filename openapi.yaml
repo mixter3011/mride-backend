@@ -1489,8 +1489,15 @@ paths:
         Traefik forwards WebSocket upgrades without rewriting the handshake.
         The API sends protocol ping frames every 54 seconds.
         Existing token transport via the WebSocket subprotocol or query parameter is also supported.
+        Several sockets may stay connected per account. Queue overflow drops the
+        affected socket's event and closes that socket with code 1013 and reason
+        "resync required". Reconnect with backoff and refetch state.
         At access-token expiry, the API closes the connection with WebSocket code 4401.
         Refresh the session and reconnect with a new access token.
+        Graceful server shutdown uses code 1001. See docs/realtime-events.md for
+        the current application messages and planned realtime schemas.
+      x-websocket-message:
+        $ref: '#/components/schemas/WebSocketEvent'
       security:
         - bearerAuth: []
       responses:
@@ -1500,6 +1507,8 @@ paths:
           $ref: '#/components/responses/LegacyAuthFailure'
         '429':
           description: Too many connection attempts.
+        '503':
+          description: WebSocket service is shutting down.
   /rides/{id}/driver-verification:
     get:
       summary: Get the driver verification summary for a joined ride
@@ -3561,6 +3570,22 @@ components:
         to the refresh endpoint. Rotating sessions issue 15-minute access tokens.
         Existing non-rotating sessions keep the 24-hour access-token lifetime.
   schemas:
+    WebSocketEvent:
+      type: object
+      required: [type]
+      properties:
+        type: {type: string}
+        title: {type: string}
+        message: {type: string}
+        data:
+          description: See docs/realtime-events.md for the data schema by event type.
+      example:
+        type: connected
+        message: WebSocket connection established
+        data:
+          user_id: 12
+          connection_id: 27
+          connected_at: '2026-12-14T12:00:00Z'
     AccountNotificationPreferences:
       type: object
       properties:
