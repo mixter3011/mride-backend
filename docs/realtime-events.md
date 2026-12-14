@@ -11,6 +11,9 @@ Sign in and open `GET /ws` with an access token in the `Authorization: Bearer â€
 | `chat_message` | OpenAPI `ChatMessage` object with the ride ID in `ride_id`. | The other ride chat participants. |
 | `subscription_chat_message` | OpenAPI `ChatMessage` object with the subscription ID in `ride_id`. | The other subscription chat participants. |
 | `chat_room_update` | `{ride_id: integer, action: "passenger_joined" or "passenger_left"}` | The ride driver and the passenger who joined or left. |
+| `ride_changed` | `{reason: "created", "joined", "left", "cancelled" or "updated", ride_id: integer}` | Every connected user except the actor. Refetch the ride lists. |
+
+Both ride create paths, join, leave, legacy cancel, start and complete emit the event after commit. Idempotent replays do not emit a second event. The actor is excluded on every socket.
 
 ## T31 event schemas pending producer changes
 
@@ -18,7 +21,6 @@ These shapes describe the remaining T31 work. Installed clients continue to rece
 
 | `type` | `data` | Recipients |
 |---|---|---|
-| `ride_changed` | `{reason: "created", "joined", "left", "cancelled" or "updated", ride_id: integer}` | Every connected user except the actor. Refetch the ride lists. |
 | `notification` | `{notification: notification list item, unread_count: integer}` | Every socket of the notification recipient. |
 | `chat_message` | `{chat_kind: "ride" or "subscription", chat_id: integer, message: ChatMessage}` | The chat's other participants. The send response will echo the sender's optional `client_msg_id`. |
 | `unread_counts` | Proposed `{notifications: integer, ride_chat: integer, subscription_chat: integer}` with nonnegative counts. | The account whose counts changed. |

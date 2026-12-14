@@ -1,0 +1,175 @@
+package handlers
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"mride-backend/internal/middleware"
+	"mride-backend/internal/models"
+	"mride-backend/internal/services"
+	"mride-backend/internal/testutils"
+
+	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+)
+
+func dialRealtimeFixture(t *testing.T, server *httptest.Server, token, ip string) *websocket.Conn {
+	t.Helper()
+	headers := http.Header{"Authorization": {"Bearer " + token}, "X-Forwarded-For": {ip}}
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/ws", headers)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	var connected services.WSMessage
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(3*time.Second)))
+	require.NoError(t, conn.ReadJSON(&connected))
+	require.Equal(t, "connected", connected.Type)
+	return conn
+}
+
+func TestRideChangedRealtime(t *testing.T) {
+	db := testutils.SetupTestDB(t, &models.User{}, &models.Ride{}, &models.RidePassenger{}, &models.RideChat{})
+	conn, err := db.DB()
+	require.NoError(t, err)
+	conn.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	require.NoError(t, db.Exec(`CREATE TABLE ride_idempotency (
+		user_id integer NOT NULL, key_digest blob NOT NULL, request_digest blob NOT NULL,
+		response blob NOT NULL, expires_at datetime NOT NULL, PRIMARY KEY (user_id, key_digest)
+	)`).Error)
+	failResponseStorage := false
+	require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:response_storage", func(tx *gorm.DB) {
+		if failResponseStorage && tx.Statement.Table == "ride_idempotency" {
+			_ = tx.AddError(errors.New("fixture response storage failure"))
+		}
+	}))
+	t.Setenv("GOOGLE_MAPS_API_KEY", "test-api-key")
+	client := http.DefaultClient
+	t.Cleanup(func() { http.DefaultClient = client })
+	http.DefaultClient = &http.Client{Transport: rideGeocodingTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
+			`{"status":"OK","results":[{"geometry":{"location":{"lat":28.4,"lng":77.3}}}]}`))}, nil
+	})}
+
+	ws := services.NewWebSocketSvc(db)
+	t.Cleanup(ws.Shutdown)
+	jwt := services.NewJWTSvc("fixture-signing-key", db)
+	account := func(email string) (int, string) {
+		t.Helper()
+		user := models.User{Email: email}
+		require.NoError(t, db.Create(&user).Error)
+		token, err := jwt.GenToken(int(user.ID), user.Email)
+		require.NoError(t, err)
+		return int(user.ID), token
+	}
+	driver, driverToken := account("driver@example.test")
+	rider, riderToken := account("rider@example.test")
+	svc := services.NewRideSvc(db, nil, ws)
+	handler := NewRideHandler(svc)
+	handler.UseRideIdempotency(svc)
+	router := gin.New()
+	require.NoError(t, middleware.ConfigureTrustedProxies(router, "127.0.0.1"))
+	router.GET("/ws", middleware.WebSocketAuthMiddleware(jwt), NewWebSocketHandler(ws, jwt).HandleWebSocket)
+	routes := router.Group("/", middleware.AuthMiddleware(jwt))
+	routes.POST("/ride/create", handler.CreateRide)
+	routes.POST("/rides", handler.CreateRide)
+	routes.POST("/ride/:id/join", handler.JoinRide)
+	routes.DELETE("/ride/:id/leave", handler.LeaveRide)
+	routes.DELETE("/ride/:id/delete", handler.DeleteRide)
+	routes.POST("/ride/:id/start", handler.StartRide)
+	routes.POST("/ride/:id/complete", handler.CompleteRide)
+	server := httptest.NewServer(router)
+	t.Cleanup(server.Close)
+	driverSockets := []*websocket.Conn{
+		dialRealtimeFixture(t, server, driverToken, "192.0.2.1"),
+		dialRealtimeFixture(t, server, driverToken, "192.0.2.2"),
+	}
+	riderSocket := dialRealtimeFixture(t, server, riderToken, "192.0.2.3")
+
+	request := func(method, path, token, key, body string, wantStatus int) []byte {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		if key != "" {
+			req.Header.Set("Idempotency-Key", key)
+		}
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		require.Equal(t, wantStatus, res.Code, res.Body.String())
+		return res.Body.Bytes()
+	}
+	nextEvent := func(socket *websocket.Conn) services.WSMessage {
+		t.Helper()
+		require.NoError(t, socket.SetReadDeadline(time.Now().Add(3*time.Second)))
+		for {
+			var event services.WSMessage
+			require.NoError(t, socket.ReadJSON(&event))
+			if event.Type != "chat_room_update" {
+				return event
+			}
+		}
+	}
+	expect := func(socket *websocket.Conn, id uint, reason string) {
+		t.Helper()
+		event := nextEvent(socket)
+		require.Equal(t, "ride_changed", event.Type)
+		require.Empty(t, event.Title)
+		require.Empty(t, event.Message)
+		require.Equal(t, map[string]any{"ride_id": float64(id), "reason": reason}, event.Data)
+	}
+	expectQuiet := func(user int, sockets ...*websocket.Conn) {
+		t.Helper()
+		require.NoError(t, ws.SendToUser(user, services.WSMessage{Type: "checkpoint"}))
+		for _, socket := range sockets {
+			require.Equal(t, "checkpoint", nextEvent(socket).Type)
+		}
+	}
+
+	data, err := json.Marshal(models.CreateRideReq{CarNumber: "HR51AB0123", CarModel: "Fixture car", PassengerCount: 3,
+		FromLocation: "Fixture Pickup", ToLocation: "Fixture Destination", DepartureTime: time.Now().Add(time.Hour)})
+	require.NoError(t, err)
+	for _, path := range []string{"/ride/create", "/rides"} {
+		raw := request(http.MethodPost, path, driverToken, strings.ReplaceAll(path[1:], "/", "-"), string(data), http.StatusOK)
+		var created struct{ Data models.RideResp }
+		require.NoError(t, json.Unmarshal(raw, &created))
+		id := created.Data.Ride.ID
+		expect(riderSocket, id, "created")
+		expectQuiet(driver, driverSockets...)
+		require.JSONEq(t, string(raw), string(request(http.MethodPost, path, driverToken, strings.ReplaceAll(path[1:], "/", "-"), string(data), http.StatusOK)))
+		expectQuiet(rider, riderSocket)
+	}
+
+	var ride models.Ride
+	require.NoError(t, db.First(&ride).Error)
+	path := fmt.Sprintf("/ride/%d", ride.ID)
+	failResponseStorage = true
+	request(http.MethodPost, path+"/join", riderToken, "join", "", http.StatusServiceUnavailable)
+	expectQuiet(driver, driverSockets...)
+	failResponseStorage = false
+	request(http.MethodPost, path+"/join", riderToken, "join", "", http.StatusOK)
+	for _, socket := range driverSockets {
+		expect(socket, ride.ID, "joined")
+	}
+	expectQuiet(rider, riderSocket)
+	request(http.MethodDelete, path+"/leave", riderToken, "leave", "", http.StatusOK)
+	for _, socket := range driverSockets {
+		expect(socket, ride.ID, "left")
+	}
+	expectQuiet(rider, riderSocket)
+	request(http.MethodPost, path+"/start", driverToken, "", `{"estimated_duration":20}`, http.StatusOK)
+	expect(riderSocket, ride.ID, "updated")
+	request(http.MethodPost, path+"/complete", driverToken, "", "", http.StatusOK)
+	expect(riderSocket, ride.ID, "updated")
+	request(http.MethodDelete, path+"/delete", driverToken, "", "", http.StatusOK)
+	expect(riderSocket, ride.ID, "cancelled")
+	expectQuiet(driver, driverSockets...)
+}

@@ -1498,6 +1498,8 @@ paths:
         the current application messages and planned realtime schemas.
       x-websocket-message:
         $ref: '#/components/schemas/WebSocketEvent'
+      x-websocket-events:
+        - $ref: '#/components/schemas/RideChangedEvent'
       security:
         - bearerAuth: []
       responses:
@@ -3570,6 +3572,18 @@ components:
         to the refresh endpoint. Rotating sessions issue 15-minute access tokens.
         Existing non-rotating sessions keep the 24-hour access-token lifetime.
   schemas:
+    RideChangedEvent:
+      type: object
+      required: [type, data]
+      properties:
+        type: {type: string, enum: [ride_changed]}
+        data:
+          type: object
+          required: [ride_id, reason]
+          additionalProperties: false
+          properties:
+            ride_id: {type: integer, minimum: 1}
+            reason: {type: string, enum: [created, joined, left, cancelled, updated]}
     WebSocketEvent:
       type: object
       required: [type]
