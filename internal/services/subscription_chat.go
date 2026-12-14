@@ -82,6 +82,7 @@ func (s *SubscriptionChatSvc) SendChatMessage(userID, subscriptionID uint, messa
 	}
 
 	s.broadcastChatMessage(subscriptionID, userID, *resp)
+	publishChatUnread(s.db, s.webSocketSvc, userID, subscriptionID, "subscription")
 
 	return resp, nil
 }
@@ -151,7 +152,7 @@ func (s *SubscriptionChatSvc) MarkChatAsRead(userID, subscriptionID uint) error 
 	}
 
 	var lastMessage models.SubscriptionChat
-	err := s.db.Where("subscription_id = ?", subscriptionID).Order("created_at DESC").First(&lastMessage).Error
+	err := s.db.Where("subscription_id = ?", subscriptionID).Order("id DESC").First(&lastMessage).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
@@ -160,6 +161,7 @@ func (s *SubscriptionChatSvc) MarkChatAsRead(userID, subscriptionID uint) error 
 	}
 
 	s.updateReadStatus(userID, subscriptionID, lastMessage.ID)
+	publishChatUnread(s.db, s.webSocketSvc, userID, subscriptionID, "subscription")
 
 	return nil
 }
@@ -249,9 +251,7 @@ func (s *SubscriptionChatSvc) buildChatRoomInfo(userID uint, sub models.RideSubs
 
 		lastMessageRead = lastMsg.SenderID == userID || lastMsg.ID <= readStatus.LastReadMessageID
 
-		s.db.Model(&models.SubscriptionChat{}).
-			Where("subscription_id = ? AND sender_id = ? AND id > ?", sub.ID, otherUserID, readStatus.LastReadMessageID).
-			Count(&unreadCount)
+		unreadCount, _ = countChatUnread(s.db, userID, sub.ID, "subscription")
 	}
 
 	return &models.SubscriptionChatRoomInfo{
@@ -284,7 +284,7 @@ func (s *SubscriptionChatSvc) updateReadStatus(userID, subscriptionID, messageID
 		}
 		s.db.Create(&readStatus)
 	} else if err == nil && messageID > readStatus.LastReadMessageID {
-		s.db.Model(&readStatus).Update("last_read_message_id", messageID)
+		s.db.Model(&readStatus).Where("last_read_message_id < ?", messageID).Update("last_read_message_id", messageID)
 	}
 }
 
@@ -326,6 +326,7 @@ func (s *SubscriptionChatSvc) broadcastChatMessage(subscriptionID, senderID uint
 		Message: fmt.Sprintf("New message in subscription #%d", subscriptionID),
 		Data:    message,
 	}
+	wsMessage.typedChat = typedChatEvent("subscription", subscriptionID, message)
 
 	for _, participantID := range participants {
 		if participantID != senderID {
@@ -333,6 +334,7 @@ func (s *SubscriptionChatSvc) broadcastChatMessage(subscriptionID, senderID uint
 				if err := s.webSocketSvc.SendToUser(int(participantID), wsMessage); err != nil {
 					log.Printf("Failed to send subscription chat via WebSocket to user %d: %v", participantID, err)
 				}
+				publishChatUnread(s.db, s.webSocketSvc, participantID, subscriptionID, "subscription")
 			}
 
 			if s.notificationSvc != nil {

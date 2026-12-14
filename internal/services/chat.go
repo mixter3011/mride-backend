@@ -87,6 +87,7 @@ func (c *ChatSvc) SendChatMessage(userID, rideID uint, message string) (*models.
 	}
 
 	c.broadcastChatMessage(rideID, userID, *resp)
+	publishChatUnread(c.db, c.webSocketSvc, userID, rideID, "ride")
 
 	return resp, nil
 }
@@ -156,7 +157,7 @@ func (c *ChatSvc) MarkChatAsRead(userID, rideID uint) error {
 	}
 
 	var lastMessage models.RideChat
-	err := c.db.Where("ride_id = ?", rideID).Order("created_at DESC").First(&lastMessage).Error
+	err := c.db.Where("ride_id = ?", rideID).Order("id DESC").First(&lastMessage).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
@@ -166,9 +167,7 @@ func (c *ChatSvc) MarkChatAsRead(userID, rideID uint) error {
 
 	c.updateReadStatus(userID, rideID, lastMessage.ID)
 
-	if c.notificationSvc != nil {
-		c.notificationSvc.MarkAsRead(userID, rideID)
-	}
+	publishChatUnread(c.db, c.webSocketSvc, userID, rideID, "ride")
 
 	return nil
 }
@@ -185,7 +184,7 @@ func (c *ChatSvc) updateReadStatus(userID, rideID, messageID uint) {
 		}
 		c.db.Create(&readStatus)
 	} else if err == nil && messageID > readStatus.LastReadMessageID {
-		c.db.Model(&readStatus).Update("last_read_message_id", messageID)
+		c.db.Model(&readStatus).Where("last_read_message_id < ?", messageID).Update("last_read_message_id", messageID)
 	}
 }
 
@@ -330,9 +329,7 @@ func (c *ChatSvc) buildChatRoomInfo(userID uint, ride models.Ride, isDriver bool
 
 		lastMessageRead = lastMsg.SenderID == userID || lastMsg.ID <= readStatus.LastReadMessageID
 
-		c.db.Model(&models.RideChat{}).
-			Where("ride_id = ? AND sender_id = ? AND id > ?", ride.ID, otherUserID, readStatus.LastReadMessageID).
-			Count(&unreadCount)
+		unreadCount, _ = countChatUnread(c.db, userID, ride.ID, "ride")
 	}
 
 	return &models.ChatRoomInfo{
@@ -381,6 +378,7 @@ func (c *ChatSvc) broadcastChatMessage(rideID, senderID uint, message models.Cha
 		Message: fmt.Sprintf("New message in ride #%d", rideID),
 		Data:    message,
 	}
+	wsMessage.typedChat = typedChatEvent("ride", rideID, message)
 
 	for _, participantID := range participants {
 		if participantID != senderID {
@@ -388,6 +386,7 @@ func (c *ChatSvc) broadcastChatMessage(rideID, senderID uint, message models.Cha
 				if err := c.webSocketSvc.SendToUser(int(participantID), wsMessage); err != nil {
 					log.Printf("Failed to send chat message via WebSocket to user %d: %v", participantID, err)
 				}
+				publishChatUnread(c.db, c.webSocketSvc, participantID, rideID, "ride")
 			}
 
 			if c.notificationSvc != nil {
@@ -397,6 +396,46 @@ func (c *ChatSvc) broadcastChatMessage(rideID, senderID uint, message models.Cha
 			}
 		}
 	}
+}
+
+func typedChatEvent(kind string, chatID uint, message models.ChatMessageResp) *WSMessage {
+	message.CreatedAt = message.CreatedAt.UTC()
+	message.IsMine = false
+	return &WSMessage{
+		Type: "chat_message",
+		Data: map[string]any{"chat_kind": kind, "chat_id": chatID, "message": message},
+	}
+}
+
+func publishChatUnread(db *gorm.DB, ws WebSocketInterface, userID, chatID uint, kind string) {
+	hub, ok := ws.(*WebSocketSvc)
+	if !ok || !hub.hasTypedChatSocket(int(userID)) {
+		return
+	}
+	unread, err := countChatUnread(db, userID, chatID, kind)
+	if err != nil {
+		log.Printf("Failed to count unread chat messages for user %d: %v", userID, err)
+		return
+	}
+	_ = hub.SendToUser(int(userID), WSMessage{
+		Type: "unread_counts", typedChatOnly: true,
+		Data: map[string]any{"chat_kind": kind, "chat_id": chatID, "chat_unread": unread},
+	})
+}
+
+func countChatUnread(db *gorm.DB, userID, chatID uint, kind string) (int64, error) {
+	var messages, readStatus any = &models.RideChat{}, &models.ChatReadStatus{}
+	chatColumn := "ride_id"
+	if kind == "subscription" {
+		messages, readStatus = &models.SubscriptionChat{}, &models.SubscriptionChatReadStatus{}
+		chatColumn = "subscription_id"
+	}
+	lastRead := db.Model(readStatus).Select("COALESCE(MAX(last_read_message_id), 0)").
+		Where(chatColumn+" = ? AND user_id = ?", chatID, userID)
+	var unread int64
+	err := db.Model(messages).Where(chatColumn+" = ? AND sender_id <> ? AND id > (?)",
+		chatID, userID, lastRead).Count(&unread).Error
+	return unread, err
 }
 
 func (c *ChatSvc) getRideParticipants(rideID uint) []uint {

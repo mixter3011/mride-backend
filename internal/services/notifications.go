@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -119,7 +120,7 @@ func (n *NotificationSvc) CreateRideCompletedNotification(passengerID, rideID, d
 	return n.createAndSendNotification(passengerID, models.NotificationTypeRideCompleted, title, message, data)
 }
 
-func (n *NotificationSvc) createAndSendNotification(userID uint, notificationType, title, message string, data models.NotificationData) error {
+func (n *NotificationSvc) createAndSendNotification(userID uint, notificationType, title, message string, data any) error {
 	dataJSON, err := json.Marshal(data)
 	if err != nil {
 		return err
@@ -138,28 +139,43 @@ func (n *NotificationSvc) createAndSendNotification(userID uint, notificationTyp
 		return err
 	}
 
-	n.deliverNotification(&notification, data)
+	n.deliverNotification(&notification)
 	return nil
 }
 
 // deliverNotification delivers an already committed in-app notification.
-func (n *NotificationSvc) deliverNotification(notification *models.Notification, data any) {
-	userID := notification.UserID
-	if n.webSocketSvc != nil && n.webSocketSvc.IsUserOnline(int(userID)) {
-		message := WSMessage{
-			Type:    "notification",
-			Title:   notification.Title,
-			Message: notification.Message,
-			Data:    data,
-		}
-		if err := n.webSocketSvc.SendToUser(int(userID), message); err != nil {
-			log.Printf("Failed to send WebSocket notification: %v\n", err)
-		} else {
-			log.Printf("WebSocket notification sent to user %d\n", userID)
-		}
-	} else if n.pushNotificationSvc != nil {
-		go n.pushNotificationSvc.SendPushNotification(userID, notification)
+func (n *NotificationSvc) deliverNotification(notification *models.Notification) {
+	if !n.publishNotification(notification) && n.pushNotificationSvc != nil {
+		go n.pushNotificationSvc.SendPushNotification(notification.UserID, notification)
 	}
+}
+
+func (n *NotificationSvc) publishNotification(notification *models.Notification) bool {
+	userID := notification.UserID
+	if n.webSocketSvc == nil || !n.webSocketSvc.IsUserOnline(int(userID)) {
+		return false
+	}
+	// Keep the legacy metadata keys at their original location.
+	var data map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(notification.Data))
+	decoder.UseNumber()
+	_ = decoder.Decode(&data)
+	if data == nil {
+		data = make(map[string]any, 2)
+	}
+	data["notification"] = notificationListItem(*notification)
+	if count, err := n.GetUnreadCount(userID); err == nil {
+		data["unread_count"] = count
+	} else {
+		log.Printf("Failed to count unread notifications for user %d: %v", userID, err)
+	}
+	message := WSMessage{
+		Type: "notification", Title: notification.Title, Message: notification.Message, Data: data,
+	}
+	if err := n.webSocketSvc.SendToUser(int(userID), message); err != nil {
+		log.Printf("Failed to send WebSocket notification: %v", err)
+	}
+	return true
 }
 
 func (n *NotificationSvc) GetUserNotifications(userID uint, limit, offset int) (*models.NotificationsResp, error) {
@@ -195,15 +211,35 @@ func (n *NotificationSvc) GetUserNotifications(userID uint, limit, offset int) (
 }
 
 func (n *NotificationSvc) MarkAsRead(userID, notificationID uint) error {
-	return n.db.Model(&models.Notification{}).
-		Where("id = ? AND user_id = ?", notificationID, userID).
-		Update("read", true).Error
+	result := n.db.Model(&models.Notification{}).
+		Where("id = ? AND user_id = ? AND read = ?", notificationID, userID, false).
+		Update("read", true)
+	return n.publishNotificationRead(userID, result)
 }
 
 func (n *NotificationSvc) MarkAllAsRead(userID uint) error {
-	return n.db.Model(&models.Notification{}).
+	result := n.db.Model(&models.Notification{}).
 		Where("user_id = ? AND read = ?", userID, false).
-		Update("read", true).Error
+		Update("read", true)
+	return n.publishNotificationRead(userID, result)
+}
+
+func (n *NotificationSvc) publishNotificationRead(userID uint, result *gorm.DB) error {
+	if result.Error != nil || result.RowsAffected == 0 ||
+		n.webSocketSvc == nil || !n.webSocketSvc.IsUserOnline(int(userID)) {
+		return result.Error
+	}
+	count, err := n.GetUnreadCount(userID)
+	if err != nil {
+		log.Printf("Failed to count unread notifications for user %d: %v", userID, err)
+		return nil
+	}
+	if err := n.webSocketSvc.SendToUser(int(userID), WSMessage{
+		Type: "unread_counts", Data: map[string]int{"notifications": count},
+	}); err != nil {
+		log.Printf("Failed to send WebSocket unread count: %v", err)
+	}
+	return nil
 }
 
 func (n *NotificationSvc) GetUnreadCount(userID uint) (int, error) {
@@ -319,42 +355,8 @@ func (n *NotificationSvc) createChatNotification(recipientID, rideID, senderID u
 		"sender_name":       senderName,
 	}
 
-	dataJSON, err := json.Marshal(dataMap)
-	if err != nil {
-		return err
-	}
-
-	notification := models.Notification{
-		UserID:  recipientID,
-		Type:    "chat_message",
-		Title:   "New Chat Message",
-		Message: fmt.Sprintf("%s sent you a message in ride #%d", senderName, rideID),
-		Data:    dataJSON,
-	}
-
-	if err := n.db.Create(&notification).Error; err != nil {
-		return err
-	}
-
-	if n.webSocketSvc != nil && n.webSocketSvc.IsUserOnline(int(recipientID)) {
-		wsMessage := WSMessage{
-			Type:    "notification",
-			Title:   notification.Title,
-			Message: notification.Message,
-			Data:    dataMap,
-		}
-
-		if err := n.webSocketSvc.SendToUser(int(recipientID), wsMessage); err != nil {
-			log.Printf("Failed to send WebSocket notification: %v", err)
-		}
-	} else {
-
-		if n.pushNotificationSvc != nil {
-			go n.pushNotificationSvc.SendPushNotification(recipientID, &notification)
-		}
-	}
-
-	return nil
+	return n.createAndSendNotification(recipientID, "chat_message", "New Chat Message",
+		fmt.Sprintf("%s sent you a message in ride #%d", senderName, rideID), dataMap)
 }
 
 var _ NotificationSvcInterface = (*NotificationSvc)(nil)

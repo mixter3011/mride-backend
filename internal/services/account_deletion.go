@@ -40,7 +40,9 @@ func NewAccountDeletion(auth *AuthSvc, notifications *NotificationSvc) *AccountD
 
 func (s *AccountDeletion) UseAvatarStorage(objects interface {
 	DeleteAvatarObject(context.Context, string) error
-}) { s.avatar = objects }
+}) {
+	s.avatar = objects
+}
 
 func (s *AccountDeletion) UseDocumentStorage(objects interface {
 	DeleteDriverDocument(context.Context, string) error
@@ -85,9 +87,7 @@ func (s *AccountDeletion) Delete(ctx context.Context, userID uint, password stri
 	})
 	if err == nil && s.notifications != nil {
 		for i := range notices {
-			var data models.NotificationData
-			_ = json.Unmarshal(notices[i].Data, &data)
-			s.notifications.deliverNotification(&notices[i], data)
+			s.notifications.deliverNotification(&notices[i])
 		}
 	}
 	return err

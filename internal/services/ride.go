@@ -55,6 +55,22 @@ func (r *RideSvc) afterRideCommit(effect func(*gorm.DB)) {
 	effect(r.db)
 }
 
+func (r *RideSvc) publishRideChange(actorID, rideID uint, reason string) {
+	if r.webSocketSvc == nil {
+		return
+	}
+	r.afterRideCommit(func(_ *gorm.DB) {
+		event := WSMessage{Type: "ride_changed", Data: map[string]any{"ride_id": rideID, "reason": reason}}
+		for _, userID := range r.webSocketSvc.GetOnlineUsers() {
+			if userID != int(actorID) {
+				if err := r.webSocketSvc.SendToUser(userID, event); err != nil {
+					log.Printf("Failed to publish ride change for ride %d: %v", rideID, err)
+				}
+			}
+		}
+	})
+}
+
 func (r *RideSvc) CreateRide(userID uint, req models.CreateRideReq) (*models.RideResp, error) {
 	if req.DepartureTime.Before(time.Now().UTC()) {
 		return nil, fmt.Errorf("departure time must be in the future")
@@ -99,6 +115,7 @@ func (r *RideSvc) CreateRide(userID uint, req models.CreateRideReq) (*models.Rid
 	if err := r.storeNewRide(&ride); err != nil {
 		return nil, err
 	}
+	r.publishRideChange(userID, ride.ID, "created")
 
 	var user models.User
 	if err := r.db.First(&user, userID).Error; err != nil {
@@ -218,15 +235,12 @@ func (r *RideSvc) DeleteRide(userID, rideID uint) error {
 		return fmt.Errorf("you can only delete your own rides")
 	}
 
-	var passengers []models.RidePassenger
-	r.db.Where("ride_id = ? AND status = ?", rideID, "active").Find(&passengers)
-
-	passengerIDs := make([]uint, len(passengers))
-	for i, p := range passengers {
-		passengerIDs[i] = p.PassengerID
-	}
-
-	return r.db.Transaction(func(tx *gorm.DB) error {
+	var passengerIDs []uint
+	if err := r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&models.RidePassenger{}).Where("ride_id = ? AND status = ?", rideID, "active").
+			Pluck("passenger_id", &passengerIDs).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("ride_id = ?", rideID).Delete(&models.RideChat{}).Error; err != nil {
 			return err
 		}
@@ -235,10 +249,19 @@ func (r *RideSvc) DeleteRide(userID, rideID uint) error {
 			return err
 		}
 
-		if err := tx.Delete(&ride).Error; err != nil {
-			return err
+		result := tx.Delete(&ride)
+		if result.Error != nil {
+			return result.Error
 		}
-
+		if result.RowsAffected == 0 {
+			return fmt.Errorf("ride not found")
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	r.publishRideChange(userID, rideID, "cancelled")
+	r.afterRideCommit(func(_ *gorm.DB) {
 		if r.notificationSvc != nil {
 			for _, passengerID := range passengerIDs {
 				if err := r.notificationSvc.CreateRideDeletedNotification(passengerID, rideID, userID); err != nil {
@@ -246,9 +269,8 @@ func (r *RideSvc) DeleteRide(userID, rideID uint) error {
 				}
 			}
 		}
-
-		return nil
 	})
+	return nil
 }
 
 func (r *RideSvc) GetRidesByUser(userID uint) ([]models.Ride, error) {
@@ -513,6 +535,7 @@ func (r *RideSvc) JoinRide(userID, rideID uint) error {
 	}
 
 	r.afterRideCommit(func(db *gorm.DB) { r.rideJoined(db, ride.UserID, rideID, userID) })
+	r.publishRideChange(userID, rideID, "joined")
 	return nil
 }
 
@@ -585,6 +608,7 @@ func (r *RideSvc) LeaveRide(userID, rideID uint) error {
 		return err
 	}
 	r.afterRideCommit(func(db *gorm.DB) { r.rideLeft(db, ride.UserID, rideID, userID) })
+	r.publishRideChange(userID, rideID, "left")
 	return nil
 }
 
@@ -805,7 +829,8 @@ func (r *RideSvc) StartRide(userID, rideID uint, req models.StartRideReq) error 
 
 	now := time.Now()
 
-	return r.db.Transaction(func(tx *gorm.DB) error {
+	var passengers []models.RidePassenger
+	if err := r.db.Transaction(func(tx *gorm.DB) error {
 		result := tx.Model(&ride).Where("status = ? AND started_at IS NULL", "active").Updates(map[string]interface{}{
 			"status":             "started",
 			"started_at":         &now,
@@ -818,11 +843,12 @@ func (r *RideSvc) StartRide(userID, rideID uint, req models.StartRideReq) error 
 			return fmt.Errorf("ride is not in active state")
 		}
 
-		var passengers []models.RidePassenger
-		if err := tx.Where("ride_id = ? AND status = ?", rideID, "active").Find(&passengers).Error; err != nil {
-			return err
-		}
-
+		return tx.Where("ride_id = ? AND status = ?", rideID, "active").Find(&passengers).Error
+	}); err != nil {
+		return err
+	}
+	r.publishRideChange(userID, rideID, "updated")
+	r.afterRideCommit(func(_ *gorm.DB) {
 		if r.notificationSvc != nil {
 			for _, passenger := range passengers {
 				if err := r.notificationSvc.CreateRideStartedNotification(passenger.PassengerID, rideID, userID); err != nil {
@@ -830,9 +856,8 @@ func (r *RideSvc) StartRide(userID, rideID uint, req models.StartRideReq) error 
 				}
 			}
 		}
-
-		return nil
 	})
+	return nil
 }
 
 func (r *RideSvc) CompleteRide(userID, rideID uint) error {
@@ -863,6 +888,7 @@ func (r *RideSvc) CompleteRide(userID, rideID uint) error {
 	if !changed {
 		return fmt.Errorf("ride must be started before it can be completed")
 	}
+	r.publishRideChange(userID, rideID, "updated")
 	return nil
 }
 

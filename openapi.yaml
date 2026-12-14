@@ -1489,8 +1489,26 @@ paths:
         Traefik forwards WebSocket upgrades without rewriting the handshake.
         The API sends protocol ping frames every 54 seconds.
         Existing token transport via the WebSocket subprotocol or query parameter is also supported.
+        Several sockets may stay connected per account. Queue overflow drops the
+        affected socket's event and closes that socket with code 1013 and reason
+        "resync required". Reconnect with backoff and refetch state.
         At access-token expiry, the API closes the connection with WebSocket code 4401.
         Refresh the session and reconnect with a new access token.
+        Graceful server shutdown uses code 1001. See docs/realtime-events.md for
+        application message schemas and reconnect guidance.
+      x-websocket-message:
+        $ref: '#/components/schemas/WebSocketEvent'
+      x-websocket-events:
+        - $ref: '#/components/schemas/RideChangedEvent'
+        - $ref: '#/components/schemas/NotificationEvent'
+        - $ref: '#/components/schemas/NotificationUnreadEvent'
+        - $ref: '#/components/schemas/TypedChatEvent'
+        - $ref: '#/components/schemas/ChatUnreadEvent'
+      parameters:
+        - name: events
+          in: query
+          description: Opt in to typed ride and subscription chat frames. Omit for legacy chat frames.
+          schema: {type: string, enum: [v2]}
       security:
         - bearerAuth: []
       responses:
@@ -1500,6 +1518,8 @@ paths:
           $ref: '#/components/responses/LegacyAuthFailure'
         '429':
           description: Too many connection attempts.
+        '503':
+          description: WebSocket service is shutting down.
   /rides/{id}/driver-verification:
     get:
       summary: Get the driver verification summary for a joined ride
@@ -1905,6 +1925,7 @@ paths:
   /notifications/{id}/read:
     put:
       summary: Mark a caller-owned notification as read
+      description: A change to the unread count publishes a recipient-scoped unread_counts WebSocket event.
       security:
       - bearerAuth: []
       responses:
@@ -1937,6 +1958,7 @@ paths:
   /notifications/read-all:
     put:
       summary: Mark all caller-owned notifications as read
+      description: A change to the unread count publishes a recipient-scoped unread_counts WebSocket event.
       security:
       - bearerAuth: []
       responses:
@@ -2198,7 +2220,7 @@ paths:
                   message:
                     type: string
                   data:
-                    $ref: '#/components/schemas/ChatMessage'
+                    $ref: '#/components/schemas/SentChatMessage'
                 required:
                 - message
                 - data
@@ -2207,8 +2229,7 @@ paths:
         '500':
           description: Request could not be completed.
         '400':
-          description: Invalid arguments or the caller lacks access to the requested
-            resource.
+          description: Invalid arguments, invalid_client_msg_id, or caller lacks access.
       parameters:
       - name: id
         in: path
@@ -2228,6 +2249,10 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 500
+                client_msg_id:
+                  type: string
+                  maxLength: 128
+                  description: Optional optimistic message ID echoed only in the send response.
               required:
               - message
   /ride/{id}/chat/history:
@@ -2288,6 +2313,7 @@ paths:
   /ride/{id}/chat/mark-read:
     post:
       summary: Mark ride chat as read for the caller
+      description: Updates the conversation unread count on the caller’s typed-chat sockets.
       security:
       - bearerAuth: []
       responses:
@@ -2376,7 +2402,7 @@ paths:
                   message:
                     type: string
                   data:
-                    $ref: '#/components/schemas/ChatMessage'
+                    $ref: '#/components/schemas/SentChatMessage'
                 required:
                 - message
                 - data
@@ -2385,8 +2411,7 @@ paths:
         '500':
           description: Request could not be completed.
         '400':
-          description: Invalid arguments or the caller lacks access to the requested
-            resource.
+          description: Invalid arguments, invalid_client_msg_id, or caller lacks access.
       parameters:
       - name: id
         in: path
@@ -2406,6 +2431,10 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 500
+                client_msg_id:
+                  type: string
+                  maxLength: 128
+                  description: Optional optimistic message ID echoed only in the send response.
               required:
               - message
   /subscription/{id}/chat/history:
@@ -2466,6 +2495,7 @@ paths:
   /subscription/{id}/chat/mark-read:
     post:
       summary: Mark subscription chat as read for the caller
+      description: Updates the conversation unread count on the caller’s typed-chat sockets.
       security:
       - bearerAuth: []
       responses:
@@ -3561,6 +3591,106 @@ components:
         to the refresh endpoint. Rotating sessions issue 15-minute access tokens.
         Existing non-rotating sessions keep the 24-hour access-token lifetime.
   schemas:
+    TypedChatEvent:
+      type: object
+      required: [type, data]
+      properties:
+        type: {type: string, enum: [chat_message]}
+        data:
+          type: object
+          required: [chat_kind, chat_id, message]
+          properties:
+            chat_kind: {type: string, enum: [ride, subscription]}
+            chat_id: {type: integer, minimum: 1}
+            message: {$ref: '#/components/schemas/ChatMessage'}
+    ChatUnreadEvent:
+      type: object
+      required: [type, data]
+      properties:
+        type: {type: string, enum: [unread_counts]}
+        data:
+          type: object
+          required: [chat_kind, chat_id, chat_unread]
+          properties:
+            chat_kind: {type: string, enum: [ride, subscription]}
+            chat_id: {type: integer, minimum: 1}
+            chat_unread: {type: integer, minimum: 0}
+    SentChatMessage:
+      allOf:
+        - $ref: '#/components/schemas/ChatMessage'
+        - type: object
+          properties:
+            client_msg_id: {type: string, maxLength: 128}
+    NotificationEvent:
+      type: object
+      required: [type, data]
+      properties:
+        type: {type: string, enum: [notification]}
+        title: {type: string}
+        message: {type: string}
+        data:
+          type: object
+          required: [notification]
+          additionalProperties: true
+          properties:
+            notification:
+              type: object
+              required: [id, user_id, type, title, message, data, read, created_at, updated_at]
+              properties:
+                id: {type: integer}
+                user_id: {type: integer}
+                type: {type: string}
+                title: {type: string}
+                message: {type: string}
+                data: {description: Stored notification metadata.}
+                read: {type: boolean}
+                created_at: {type: string, format: date-time}
+                updated_at: {type: string, format: date-time}
+                metadata: {type: object, additionalProperties: true}
+                deep_link: {type: string}
+                timestamp_unknown: {type: boolean}
+            unread_count:
+              type: integer
+              minimum: 0
+              description: Current recipient unread count. If absent, refetch it from the HTTP endpoint.
+    NotificationUnreadEvent:
+      type: object
+      required: [type, data]
+      properties:
+        type: {type: string, enum: [unread_counts]}
+        data:
+          type: object
+          required: [notifications]
+          properties:
+            notifications: {type: integer, minimum: 0}
+    RideChangedEvent:
+      type: object
+      required: [type, data]
+      properties:
+        type: {type: string, enum: [ride_changed]}
+        data:
+          type: object
+          required: [ride_id, reason]
+          additionalProperties: false
+          properties:
+            ride_id: {type: integer, minimum: 1}
+            reason: {type: string, enum: [created, joined, left, cancelled, updated]}
+    WebSocketEvent:
+      type: object
+      required: [type]
+      properties:
+        type: {type: string}
+        title: {type: string}
+        message: {type: string}
+        data:
+          description: See docs/realtime-events.md for the data schema by event type.
+      example:
+        type: connected
+        message: WebSocket connection established
+        data:
+          user_id: 12
+          connection_id: 27
+          connected_at: '2026-12-14T12:00:00Z'
     AccountNotificationPreferences:
       type: object
       properties:
