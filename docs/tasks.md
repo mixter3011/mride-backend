@@ -69,7 +69,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T31 | Realtime events over the existing `/ws` connection (document in `docs/realtime-events.md`). (1) `ride_changed` `{reason: created\|joined\|left\|cancelled\|updated, ride_id}` broadcast to every connected user except the actor, carrying no personal data (clients refetch); emitted from BOTH create paths and from join, leave and cancel. (2) `notification` `{notification, unread_count}` sent to the recipient's connections whenever a notification row is created. (3) `chat_message` `{chat_kind: ride\|subscription, chat_id, message}` sent to the chat's other participants; accept an optional `client_msg_id` on send and echo it back so the sender can reconcile an optimistic message; also send `unread_counts` updates. (4) Multiple connections per user, per-connection bounded send queue with drop-and-resync on overflow, heartbeat, graceful shutdown (1001). | [~] | T31a–T31d | Integration tests with in-process WebSocket clients for each event and for two users; events fire from both create paths; no event leaks another user's data; `openapi.yaml`/docs describe the schema; load test of 200 idle connections on the 2 GB droplet profile documented |
 | T31a | Support several sockets per user, bounded delivery, overflow resync, heartbeat and graceful shutdown | [x] | — | Multi-device and cross-user integration tests, connection tracking, queue overflow, event schemas, and documented 200-socket profile |
 | T31b | Emit committed `ride_changed` events | [x] | T31a | Cover both create paths, join, leave, cancel and ride updates. Exclude all actor sockets and skip idempotent replays |
-| T31c | Publish recipient-only notification rows and unread counts | [ ] | T31a | Cover each producer and preserve the installed-client payload during rollout |
+| T31c | Publish recipient-only notification rows and unread counts | [x] | T31a | Cover each producer and preserve the installed-client payload during rollout |
 | T31d | Publish typed ride and subscription chat events, `client_msg_id` acknowledgements and unread updates | [ ] | T31a, T31c | Preserve existing chat payloads during rollout and cover cross-chat authorization |
 | T32 | Push delivery audit and fixes (Android heads-up banners and iOS foreground). Verify the Firebase init and fail loudly at startup when credentials are missing while `ENV=production`. Token registration upserts per device and platform. Build messages with a `notification` block plus `data` (`type`, `notification_id`, `ride_id`/`chat_id`, deep link). Android: `priority=high`, `channel_id=mride_default`. iOS: `apns-priority=10`, `sound=default`, `thread-id` per ride or chat, `badge` = unread count. Log per-send results (sent, failed, unregistered tokens pruned). Add an operator-only endpoint behind the admin allowlist that sends a test push to the caller's own devices | [ ] | T31 | Tests with a fake FCM client for each payload field and pruning; startup fails in production without credentials; the test endpoint is admin-only; Operator actions list how to verify with a real device |
 
@@ -128,6 +128,8 @@ Full criteria, curl examples, and rollout notes are in [the completed-task archi
 Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
 
 ## Client contract changes (agent appends as it goes)
+
+- T31c adds `data.notification` and `data.unread_count` to the existing recipient-scoped `notification` event, preserving the original metadata keys. Marking a notification or all notifications read emits `unread_counts` with `data.notifications` after a successful change.
 
 - T31b sends `ride_changed` with `ride_id` and `reason` to every connected user except the actor after both create routes, join, leave, cancel, start and complete. Refetch ride lists when receiving this event. Existing mutation responses and idempotency behaviour are preserved.
 
@@ -377,6 +379,15 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Operator actions
 
+- T31c deploys with the T31a API rebuild command below. Create fixture ride or chat activity that notifies a test account. Check both of that account's sockets for the same stored notification ID and count. Confirm the read actions refresh the count only on the recipient's sockets.
+
+  ```sh
+  curl -fsS -X PUT -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+    "${API_BASE_URL}/notifications/${NOTIFICATION_ID}/read"
+  curl -fsS -X PUT -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+    "${API_BASE_URL}/notifications/read-all"
+  ```
+
 - T31b deploys with the T31a API rebuild command below. Keep a second test account connected to `/ws`. Create a ride with the first account via each route in [the ride API examples](api-examples.md), then join, leave, start, complete and cancel suitable fixture rides. Verify the other account receives `ride_changed` with only the ride ID and reason, and the acting account receives no copy.
 
 - T31a has no schema or Traefik change. After following the backup step in the [deployment runbook](deploy-runbook.md), rebuild the API. Open two sockets for the same test account and verify that both receive `connected` and the same account-scoped event. Use two networks or stagger connections by five seconds. Run the [200-socket profile](realtime-events.md#200-idle-sockets-on-a-2-gib-profile) on a disposable Linux host before accepting the capacity result.
@@ -576,6 +587,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 - [T29] The phone-sharing amendment is recorded under Operator answers, but the task table has no T29 row. Supply the original T29 scope and acceptance criteria before that task starts.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-14 — T31c — done
+
+- Unified WebSocket delivery from regular, chat, bulk, account deletion and expiry notification producers. Added the stored item and unread snapshot while keeping legacy metadata. The integration covers two recipient sockets, ride and both chat producers, read and read-all, and cross-account isolation.
+- Next is T31d for typed chat events and optimistic send acknowledgement.
+- API rebuild has no new migration or environment setting. Deployment smoke steps are under Operator actions.
 
 ### 2026-12-14 — T31b — done
 

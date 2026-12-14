@@ -338,6 +338,7 @@ func TestNotificationSvc_GetUserNotifications(t *testing.T) {
 func TestNotificationSvc_MarkAsRead(t *testing.T) {
 	db := setupTestDB(t)
 	mockWS := new(MockWebSocketSvc)
+	mockWS.On("IsUserOnline", 1).Return(false)
 	notificationSvc := &NotificationSvc{
 		db:           db,
 		webSocketSvc: mockWS,
@@ -365,6 +366,7 @@ func TestNotificationSvc_MarkAsRead(t *testing.T) {
 func TestNotificationSvc_MarkAllAsRead(t *testing.T) {
 	db := setupTestDB(t)
 	mockWS := new(MockWebSocketSvc)
+	mockWS.On("IsUserOnline", 1).Return(false)
 	notificationSvc := &NotificationSvc{
 		db:           db,
 		webSocketSvc: mockWS,

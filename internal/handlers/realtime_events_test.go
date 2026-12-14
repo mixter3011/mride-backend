@@ -173,3 +173,98 @@ func TestRideChangedRealtime(t *testing.T) {
 	expect(riderSocket, ride.ID, "cancelled")
 	expectQuiet(driver, driverSockets...)
 }
+
+func TestNotificationRealtime(t *testing.T) {
+	db := testutils.SetupTestDB(t, &models.User{}, &models.Notification{})
+	conn, err := db.DB()
+	require.NoError(t, err)
+	conn.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	ws := services.NewWebSocketSvc(db)
+	t.Cleanup(ws.Shutdown)
+	jwt := services.NewJWTSvc("fixture-signing-key", db)
+	recipient := models.User{Email: "member@example.test"}
+	other := models.User{Email: "other@example.test"}
+	for _, user := range []*models.User{&recipient, &other} {
+		require.NoError(t, db.Create(user).Error)
+	}
+	token, err := jwt.GenToken(int(recipient.ID), recipient.Email)
+	require.NoError(t, err)
+	otherToken, err := jwt.GenToken(int(other.ID), other.Email)
+	require.NoError(t, err)
+
+	svc := services.NewNotificationSvc(db, ws)
+	handler := NewNotificationHandler(svc)
+	router := gin.New()
+	require.NoError(t, middleware.ConfigureTrustedProxies(router, "127.0.0.1"))
+	router.GET("/ws", middleware.WebSocketAuthMiddleware(jwt), NewWebSocketHandler(ws, jwt).HandleWebSocket)
+	protected := router.Group("/", middleware.AuthMiddleware(jwt))
+	protected.PUT("/notifications/:id/read", handler.MarkAsRead)
+	protected.PUT("/notifications/read-all", handler.MarkAllAsRead)
+	server := httptest.NewServer(router)
+	t.Cleanup(server.Close)
+	first := dialRealtimeFixture(t, server, token, "192.0.2.11")
+	second := dialRealtimeFixture(t, server, token, "192.0.2.12")
+	unrelated := dialRealtimeFixture(t, server, otherToken, "192.0.2.13")
+
+	read := func(socket *websocket.Conn, kind string) map[string]any {
+		t.Helper()
+		require.NoError(t, socket.SetReadDeadline(time.Now().Add(3*time.Second)))
+		var event services.WSMessage
+		require.NoError(t, socket.ReadJSON(&event))
+		require.Equal(t, kind, event.Type)
+		fields, _ := event.Data.(map[string]any)
+		return fields
+	}
+	memberSockets := []*websocket.Conn{first, second}
+	require.NoError(t, svc.CreateRideJoinNotification(recipient.ID, 12, other.ID, "Fixture passenger"))
+	var notificationID uint
+	for _, socket := range memberSockets {
+		data := read(socket, "notification")
+		require.Equal(t, float64(12), data["ride_id"])
+		require.Equal(t, "join", data["action_type"])
+		require.Equal(t, float64(1), data["unread_count"])
+		item := data["notification"].(map[string]any)
+		require.Equal(t, float64(recipient.ID), item["user_id"])
+		require.Equal(t, "/rides/12", item["deep_link"])
+		notificationID = uint(item["id"].(float64))
+	}
+	var persisted models.Notification
+	require.NoError(t, db.First(&persisted, notificationID).Error)
+	require.Equal(t, recipient.ID, persisted.UserID)
+
+	for i, emit := range []func() error{
+		func() error { return svc.CreateChatNotification(recipient.ID, 12, other.ID, "Fixture passenger") },
+		func() error {
+			return svc.CreateSubscriptionChatNotification(recipient.ID, 34, other.ID, "Fixture passenger")
+		},
+	} {
+		require.NoError(t, emit())
+		for _, socket := range memberSockets {
+			data := read(socket, "notification")
+			require.Equal(t, float64(i+2), data["unread_count"])
+			require.Equal(t, []string{"ride", "subscription"}[i], data["conversation_kind"])
+		}
+	}
+
+	put := func(path, bearer string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPut, path, nil)
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	}
+	readPath := fmt.Sprintf("/notifications/%d/read", notificationID)
+	put(readPath, otherToken)
+	require.NoError(t, ws.SendToUser(int(other.ID), services.WSMessage{Type: "checkpoint"}))
+	read(unrelated, "checkpoint")
+	put(readPath, token)
+	for _, socket := range memberSockets {
+		require.Equal(t, float64(2), read(socket, "unread_counts")["notifications"])
+	}
+	put("/notifications/read-all", token)
+	for _, socket := range memberSockets {
+		require.Equal(t, float64(0), read(socket, "unread_counts")["notifications"])
+	}
+}

@@ -414,7 +414,9 @@ func (p *PushNotificationSvc) SendBulkNotification(userIDs []uint, title, messag
 			continue
 		}
 
-		go p.SendPushNotification(userID, &notification)
+		if p.notificationSvc == nil || !p.notificationSvc.publishNotification(&notification) {
+			go p.SendPushNotification(userID, &notification)
+		}
 	}
 
 	return nil

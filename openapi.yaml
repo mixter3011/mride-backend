@@ -1500,6 +1500,8 @@ paths:
         $ref: '#/components/schemas/WebSocketEvent'
       x-websocket-events:
         - $ref: '#/components/schemas/RideChangedEvent'
+        - $ref: '#/components/schemas/NotificationEvent'
+        - $ref: '#/components/schemas/NotificationUnreadEvent'
       security:
         - bearerAuth: []
       responses:
@@ -1916,6 +1918,7 @@ paths:
   /notifications/{id}/read:
     put:
       summary: Mark a caller-owned notification as read
+      description: A change to the unread count publishes a recipient-scoped unread_counts WebSocket event.
       security:
       - bearerAuth: []
       responses:
@@ -1948,6 +1951,7 @@ paths:
   /notifications/read-all:
     put:
       summary: Mark all caller-owned notifications as read
+      description: A change to the unread count publishes a recipient-scoped unread_counts WebSocket event.
       security:
       - bearerAuth: []
       responses:
@@ -3572,6 +3576,48 @@ components:
         to the refresh endpoint. Rotating sessions issue 15-minute access tokens.
         Existing non-rotating sessions keep the 24-hour access-token lifetime.
   schemas:
+    NotificationEvent:
+      type: object
+      required: [type, data]
+      properties:
+        type: {type: string, enum: [notification]}
+        title: {type: string}
+        message: {type: string}
+        data:
+          type: object
+          required: [notification]
+          additionalProperties: true
+          properties:
+            notification:
+              type: object
+              required: [id, user_id, type, title, message, data, read, created_at, updated_at]
+              properties:
+                id: {type: integer}
+                user_id: {type: integer}
+                type: {type: string}
+                title: {type: string}
+                message: {type: string}
+                data: {description: Stored notification metadata.}
+                read: {type: boolean}
+                created_at: {type: string, format: date-time}
+                updated_at: {type: string, format: date-time}
+                metadata: {type: object, additionalProperties: true}
+                deep_link: {type: string}
+                timestamp_unknown: {type: boolean}
+            unread_count:
+              type: integer
+              minimum: 0
+              description: Current recipient unread count. If absent, refetch it from the HTTP endpoint.
+    NotificationUnreadEvent:
+      type: object
+      required: [type, data]
+      properties:
+        type: {type: string, enum: [unread_counts]}
+        data:
+          type: object
+          required: [notifications]
+          properties:
+            notifications: {type: integer, minimum: 0}
     RideChangedEvent:
       type: object
       required: [type, data]

@@ -7,7 +7,8 @@ Sign in and open `GET /ws` with an access token in the `Authorization: Bearer â€
 | `type` | `data` | Recipients |
 |---|---|---|
 | `connected` | `{user_id: integer, connection_id: integer, connected_at: date-time}` | The new socket. `connection_id` identifies the user's presence record and can repeat across devices. |
-| `notification` | Notification-specific metadata object or null. The envelope carries its title and message. | The notification recipient. |
+| `notification` | `{notification: notification list item, unread_count: integer}` plus the original metadata keys. The envelope carries the title and message. | Every socket of the notification recipient. |
+| `unread_counts` | `{notifications: integer}` after a read or read-all operation changes stored notifications. | The account whose notifications changed. |
 | `chat_message` | OpenAPI `ChatMessage` object with the ride ID in `ride_id`. | The other ride chat participants. |
 | `subscription_chat_message` | OpenAPI `ChatMessage` object with the subscription ID in `ride_id`. | The other subscription chat participants. |
 | `chat_room_update` | `{ride_id: integer, action: "passenger_joined" or "passenger_left"}` | The ride driver and the passenger who joined or left. |
@@ -15,13 +16,14 @@ Sign in and open `GET /ws` with an access token in the `Authorization: Bearer â€
 
 Both ride create paths, join, leave, legacy cancel, start and complete emit the event after commit. Idempotent replays do not emit a second event. The actor is excluded on every socket.
 
+Notification events are sent after the row is stored. If the count is temporarily unavailable, the event includes the notification and the client can refetch `GET /notifications/unread-count`. Treat a count as a snapshot.
+
 ## T31 event schemas pending producer changes
 
 These shapes describe the remaining T31 work. Installed clients continue to receive the current shapes until a compatible versioning path is added.
 
 | `type` | `data` | Recipients |
 |---|---|---|
-| `notification` | `{notification: notification list item, unread_count: integer}` | Every socket of the notification recipient. |
 | `chat_message` | `{chat_kind: "ride" or "subscription", chat_id: integer, message: ChatMessage}` | The chat's other participants. The send response will echo the sender's optional `client_msg_id`. |
 | `unread_counts` | Proposed `{notifications: integer, ride_chat: integer, subscription_chat: integer}` with nonnegative counts. | The account whose counts changed. |
 

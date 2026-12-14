@@ -137,7 +137,6 @@ func (s *DriverExpiry) expireVerifiedDrivers(db *gorm.DB, day, now time.Time) er
 
 func (s *DriverExpiry) remind(db *gorm.DB, candidate driverExpiryCandidate, due map[string]int, now time.Time) error {
 	var notice *models.Notification
-	var payload map[string]any
 	err := db.Transaction(func(tx *gorm.DB) error {
 		if err := lockDriverProfile(tx, candidate.DriverUserID); err != nil {
 			if errors.Is(err, ErrDriverAdminTarget) {
@@ -167,7 +166,7 @@ func (s *DriverExpiry) remind(db *gorm.DB, candidate driverExpiryCandidate, due 
 		if insert.Error != nil || insert.RowsAffected == 0 {
 			return insert.Error
 		}
-		payload = map[string]any{"document_kind": document.Kind, "expires_on": date, "days_remaining": days}
+		payload := map[string]any{"document_kind": document.Kind, "expires_on": date, "days_remaining": days}
 		raw, err := json.Marshal(payload)
 		if err != nil {
 			return err
@@ -178,7 +177,7 @@ func (s *DriverExpiry) remind(db *gorm.DB, candidate driverExpiryCandidate, due 
 		return tx.Create(notice).Error
 	})
 	if err == nil && notice != nil {
-		s.notifications.deliverNotification(notice, payload)
+		s.notifications.deliverNotification(notice)
 	}
 	return err
 }
