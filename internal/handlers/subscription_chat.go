@@ -36,9 +36,8 @@ func (h *SubscriptionChatHandler) SendMessage(c *gin.Context) {
 		return
 	}
 
-	var req models.SendChatMessageReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
+	req, valid := bindChatMessage(c)
+	if !valid {
 		return
 	}
 
@@ -54,6 +53,7 @@ func (h *SubscriptionChatHandler) SendMessage(c *gin.Context) {
 		return
 	}
 
+	resp.ClientMsgID = req.ClientMsgID
 	utils.SuccJSON(c, "Message sent successfully", resp)
 }
 

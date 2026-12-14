@@ -18,18 +18,20 @@ Both ride create paths, join, leave, legacy cancel, start and complete emit the 
 
 Notification events are sent after the row is stored. If the count is temporarily unavailable, the event includes the notification and the client can refetch `GET /notifications/unread-count`. Treat a count as a snapshot.
 
-## T31 event schemas pending producer changes
+## Typed chat events
 
-These shapes describe the remaining T31 work. Installed clients continue to receive the current shapes until a compatible versioning path is added.
+Connect to `/ws?events=v2` per socket to use the following chat payloads. Existing sockets that omit the option keep the legacy ride and subscription chat frames. Ride changes and notification events use the same schemas on both connection types.
 
 | `type` | `data` | Recipients |
 |---|---|---|
-| `chat_message` | `{chat_kind: "ride" or "subscription", chat_id: integer, message: ChatMessage}` | The chat's other participants. The send response will echo the sender's optional `client_msg_id`. |
-| `unread_counts` | Proposed `{notifications: integer, ride_chat: integer, subscription_chat: integer}` with nonnegative counts. | The account whose counts changed. |
+| `chat_message` | `{chat_kind: "ride" or "subscription", chat_id: integer, message: ChatMessage}` | The chat's other participants on their typed-chat sockets. The inner message uses the legacy `ride_id` field for either kind. |
+| `unread_counts` | `{chat_kind: "ride" or "subscription", chat_id: integer, chat_unread: integer}` | Typed-chat sockets of each affected participant after a send or of the caller after marking a chat read. The count covers unread messages from all other participants in the indicated conversation and matches the room list. |
+
+Both send endpoints accept an optional opaque `client_msg_id` of up to 128 characters and echo it only in the sender's HTTP response. It is a reconciliation ID. Use the server's message ID to deduplicate stored messages. Marking a conversation read updates chat counts independently of notification read status.
 
 ## Connection recovery
 
-Each socket has a 256-event send queue. One full queue drops that socket's overflowing event and requests a `1013` close with reason `resync required`. Other sockets continue receiving events. After a disconnect, reconnect with backoff and refetch ride lists, notifications and unread counts, plus any open chat history. WebSocket messages are live updates without replay. Refresh the access token before reconnecting after `4401`. A graceful API shutdown sends `1001`. The server pings every 54 seconds and requires pong responses. The existing handshake rate limit is per client IP, so devices sharing a public IP should stagger reconnects.
+Each socket has a 256-event send queue. One full queue drops that socket's overflowing event and requests a `1013` close with reason `resync required`. Other sockets continue receiving events. After a disconnect, reconnect with backoff and refetch ride lists, notifications, and any open chat history. Refetch the room lists from `GET /chat/active` and `GET /subscription-chats` for conversation unread counts. WebSocket messages are live updates without replay. Refresh the access token before reconnecting after `4401`. A graceful API shutdown sends `1001`. The server pings every 54 seconds and requires pong responses. The existing handshake rate limit is per client IP, so devices sharing a public IP should stagger reconnects.
 
 ## 200 idle sockets on a 2 GiB profile
 

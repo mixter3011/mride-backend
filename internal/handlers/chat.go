@@ -3,6 +3,7 @@ package handlers
 import (
 	"net/http"
 	"strconv"
+	"unicode/utf8"
 
 	"mride-backend/internal/models"
 	"mride-backend/internal/utils"
@@ -39,9 +40,8 @@ func (h *ChatHandler) SendMessage(c *gin.Context) {
 		return
 	}
 
-	var req models.SendChatMessageReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
+	req, valid := bindChatMessage(c)
+	if !valid {
 		return
 	}
 
@@ -57,7 +57,23 @@ func (h *ChatHandler) SendMessage(c *gin.Context) {
 		return
 	}
 
+	resp.ClientMsgID = req.ClientMsgID
 	utils.SuccJSON(c, "Message sent successfully", resp)
+}
+
+func bindChatMessage(c *gin.Context) (models.SendChatMessageReq, bool) {
+	var req models.SendChatMessageReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
+		return req, false
+	}
+	if utf8.RuneCountInString(req.ClientMsgID) > 128 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{
+			"code": "invalid_client_msg_id", "message": "client_msg_id must be at most 128 characters",
+		}})
+		return req, false
+	}
+	return req, true
 }
 
 func (h *ChatHandler) GetChatHistory(c *gin.Context) {

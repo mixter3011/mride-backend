@@ -1495,13 +1495,20 @@ paths:
         At access-token expiry, the API closes the connection with WebSocket code 4401.
         Refresh the session and reconnect with a new access token.
         Graceful server shutdown uses code 1001. See docs/realtime-events.md for
-        the current application messages and planned realtime schemas.
+        application message schemas and reconnect guidance.
       x-websocket-message:
         $ref: '#/components/schemas/WebSocketEvent'
       x-websocket-events:
         - $ref: '#/components/schemas/RideChangedEvent'
         - $ref: '#/components/schemas/NotificationEvent'
         - $ref: '#/components/schemas/NotificationUnreadEvent'
+        - $ref: '#/components/schemas/TypedChatEvent'
+        - $ref: '#/components/schemas/ChatUnreadEvent'
+      parameters:
+        - name: events
+          in: query
+          description: Opt in to typed ride and subscription chat frames. Omit for legacy chat frames.
+          schema: {type: string, enum: [v2]}
       security:
         - bearerAuth: []
       responses:
@@ -2213,7 +2220,7 @@ paths:
                   message:
                     type: string
                   data:
-                    $ref: '#/components/schemas/ChatMessage'
+                    $ref: '#/components/schemas/SentChatMessage'
                 required:
                 - message
                 - data
@@ -2222,8 +2229,7 @@ paths:
         '500':
           description: Request could not be completed.
         '400':
-          description: Invalid arguments or the caller lacks access to the requested
-            resource.
+          description: Invalid arguments, invalid_client_msg_id, or caller lacks access.
       parameters:
       - name: id
         in: path
@@ -2243,6 +2249,10 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 500
+                client_msg_id:
+                  type: string
+                  maxLength: 128
+                  description: Optional optimistic message ID echoed only in the send response.
               required:
               - message
   /ride/{id}/chat/history:
@@ -2303,6 +2313,7 @@ paths:
   /ride/{id}/chat/mark-read:
     post:
       summary: Mark ride chat as read for the caller
+      description: Updates the conversation unread count on the caller’s typed-chat sockets.
       security:
       - bearerAuth: []
       responses:
@@ -2391,7 +2402,7 @@ paths:
                   message:
                     type: string
                   data:
-                    $ref: '#/components/schemas/ChatMessage'
+                    $ref: '#/components/schemas/SentChatMessage'
                 required:
                 - message
                 - data
@@ -2400,8 +2411,7 @@ paths:
         '500':
           description: Request could not be completed.
         '400':
-          description: Invalid arguments or the caller lacks access to the requested
-            resource.
+          description: Invalid arguments, invalid_client_msg_id, or caller lacks access.
       parameters:
       - name: id
         in: path
@@ -2421,6 +2431,10 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 500
+                client_msg_id:
+                  type: string
+                  maxLength: 128
+                  description: Optional optimistic message ID echoed only in the send response.
               required:
               - message
   /subscription/{id}/chat/history:
@@ -2481,6 +2495,7 @@ paths:
   /subscription/{id}/chat/mark-read:
     post:
       summary: Mark subscription chat as read for the caller
+      description: Updates the conversation unread count on the caller’s typed-chat sockets.
       security:
       - bearerAuth: []
       responses:
@@ -3576,6 +3591,36 @@ components:
         to the refresh endpoint. Rotating sessions issue 15-minute access tokens.
         Existing non-rotating sessions keep the 24-hour access-token lifetime.
   schemas:
+    TypedChatEvent:
+      type: object
+      required: [type, data]
+      properties:
+        type: {type: string, enum: [chat_message]}
+        data:
+          type: object
+          required: [chat_kind, chat_id, message]
+          properties:
+            chat_kind: {type: string, enum: [ride, subscription]}
+            chat_id: {type: integer, minimum: 1}
+            message: {$ref: '#/components/schemas/ChatMessage'}
+    ChatUnreadEvent:
+      type: object
+      required: [type, data]
+      properties:
+        type: {type: string, enum: [unread_counts]}
+        data:
+          type: object
+          required: [chat_kind, chat_id, chat_unread]
+          properties:
+            chat_kind: {type: string, enum: [ride, subscription]}
+            chat_id: {type: integer, minimum: 1}
+            chat_unread: {type: integer, minimum: 0}
+    SentChatMessage:
+      allOf:
+        - $ref: '#/components/schemas/ChatMessage'
+        - type: object
+          properties:
+            client_msg_id: {type: string, maxLength: 128}
     NotificationEvent:
       type: object
       required: [type, data]

@@ -33,7 +33,8 @@ func (ChatReadStatus) TableName() string {
 }
 
 type SendChatMessageReq struct {
-	Message string `json:"message" binding:"required,min=1,max=500"`
+	Message     string `json:"message" binding:"required,min=1,max=500"`
+	ClientMsgID string `json:"client_msg_id"`
 }
 
 type ChatSender struct {
@@ -43,14 +44,15 @@ type ChatSender struct {
 }
 
 type ChatMessageResp struct {
-	ID        uint       `json:"id"`
-	RideID    uint       `json:"ride_id"`
-	SenderID  uint       `json:"sender_id"`
-	Message   string     `json:"message"`
-	CreatedAt time.Time  `json:"created_at"`
-	IsMine    bool       `json:"is_mine"`
-	IsRead    bool       `json:"is_read"`
-	Sender    ChatSender `json:"sender"`
+	ID          uint       `json:"id"`
+	RideID      uint       `json:"ride_id"`
+	SenderID    uint       `json:"sender_id"`
+	Message     string     `json:"message"`
+	ClientMsgID string     `json:"client_msg_id,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	IsMine      bool       `json:"is_mine"`
+	IsRead      bool       `json:"is_read"`
+	Sender      ChatSender `json:"sender"`
 }
 
 type GetChatHistoryResp struct {

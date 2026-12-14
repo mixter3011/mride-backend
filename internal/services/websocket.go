@@ -61,6 +61,7 @@ type Client struct {
 	send         chan WSMessage
 	resync       chan struct{}
 	resyncOnce   sync.Once
+	typedChat    bool
 	ctx          context.Context
 	cancel       context.CancelFunc
 	lastPong     time.Time
@@ -70,10 +71,12 @@ type Client struct {
 }
 
 type WSMessage struct {
-	Type    string      `json:"type"`
-	Title   string      `json:"title,omitempty"`
-	Message string      `json:"message,omitempty"`
-	Data    interface{} `json:"data,omitempty"`
+	Type          string      `json:"type"`
+	Title         string      `json:"title,omitempty"`
+	Message       string      `json:"message,omitempty"`
+	Data          interface{} `json:"data,omitempty"`
+	typedChat     *WSMessage
+	typedChatOnly bool
 }
 
 const (
@@ -195,6 +198,7 @@ func (ws *WebSocketSvc) HandleConnection(w http.ResponseWriter, r *http.Request,
 		logID:        connLog.ID,
 		send:         make(chan WSMessage, sendQueueSize),
 		resync:       make(chan struct{}),
+		typedChat:    r.URL.Query().Get("events") == "v2",
 		ctx:          ctx,
 		cancel:       cancel,
 		lastPong:     now,
@@ -434,9 +438,25 @@ func (ws *WebSocketSvc) SendToUser(userID int, message WSMessage) error {
 	ws.clientsMux.RLock()
 	defer ws.clientsMux.RUnlock()
 	for client := range ws.clients[userID] {
-		client.enqueue(message)
+		switch {
+		case client.typedChat && message.typedChat != nil:
+			client.enqueue(*message.typedChat)
+		case client.typedChat || !message.typedChatOnly:
+			client.enqueue(message)
+		}
 	}
 	return nil
+}
+
+func (ws *WebSocketSvc) hasTypedChatSocket(userID int) bool {
+	ws.clientsMux.RLock()
+	defer ws.clientsMux.RUnlock()
+	for client := range ws.clients[userID] {
+		if client.typedChat {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Client) enqueue(message WSMessage) {
