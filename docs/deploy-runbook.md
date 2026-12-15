@@ -49,6 +49,12 @@ email-verification rollout, Traefik recreation, or a rollback.
    Set `TRUSTED_PROXY_IPS` to Traefik's exact IP on a shared network. Use the
    CIDR only when all peers in that subnet are trusted.
 
+   In the private Compose environment file, single-quote values containing literal
+   dollar signs. Quote the value itself and keep the key outside the quotes.
+   Production Compose rejects a blank database name, user, password, or JWT signing
+   key. Prefer a complete percent-encoded `DB_URL` override when database credentials
+   contain URI delimiters. [Docker Compose interpolation rules](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/)
+
    - **Avatars.** Set `AVATAR_S3_BUCKET`, `AVATAR_CDN_BASE_URL`, and the API IAM
      credentials with `AWS_REGION`. Start with `AVATAR_REQUIRED=false`.
    - **Driver documents.** Set a separate private `DRIVER_DOCUMENTS_S3_BUCKET` with
@@ -64,13 +70,18 @@ email-verification rollout, Traefik recreation, or a rollback.
      go to manual image-quality review. For authorized review operators set
      `DRIVER_ADMIN_ENABLED=true` and comma-separated `DRIVER_ADMIN_USER_IDS`.
      Keep `REQUIRE_DRIVER_VERIFICATION=false` until the approval workflow is ready.
-   - **Push.** Set `FIREBASE_PROJECT_ID=mridefront` with
-     `FIREBASE_CREDENTIALS` or a credential file mounted at the API path set in
-     `FIREBASE_CREDENTIALS_FILE`. Apply the [APNs key and legacy-token procedure](archive/tasks-done.md#t15d-firebase-and-apns-rollout)
-     for iOS bundle `com.mriirs.mride`. Use the exact current device registration
-     or an explicit FCM unregistered result to identify legacy tokens for retirement.
+   - **Push.** Provision the existing service-account file as `firebase-mridefront.json`
+     at the production checkout root. The Compose bind is read-only at
+     `/run/secrets/firebase.json`. The runtime app account has numeric group 10001.
+     Keep the host file private and readable by that group. Set
+     `FIREBASE_PROJECT_ID=mridefront` and follow the
+     [Firebase/APNs rollout](archive/tasks-done.md#t15d-firebase-and-apns-rollout) for
+     the iOS app and legacy-token procedure. Production startup requires working
+     credentials.
 
    ```sh
+   sudo chown root:10001 firebase-mridefront.json
+   sudo chmod 0640 firebase-mridefront.json
    prod config --quiet
    docker compose -p "$TRAEFIK_PROJECT" -f docker-compose.traefik.yml config --quiet
    ```
@@ -239,6 +250,27 @@ email-verification rollout, Traefik recreation, or a rollback.
      -f "$release_dir/traefik-previous.yml" -f "$release_dir/traefik-rollback.yml" \
      up -d --no-deps --force-recreate --pull never traefik
    ```
+
+## Production container hardening
+
+After confirming a fresh backup and the Firebase file permissions above, apply the production Compose changes using the actual project names from step 1. PostgreSQL restarts to apply the loopback bind. Traefik uses a separate project and keeps its TLS storage. The dashboard has no published endpoint.
+
+```sh
+prod up -d --no-deps --force-recreate --wait postgres
+api_compose up -d --build --force-recreate "${api_services[@]}"
+docker compose -p "$TRAEFIK_PROJECT" -f docker-compose.traefik.yml up -d --no-deps --force-recreate traefik
+```
+
+Use the exact configured Compose files for the app, including the OCR overlay when enabled. Run steps 5 and 6 to confirm trusted proxy settings and health. Never use `--remove-orphans` with the production file.
+
+CI checks the runtime image before it can deploy. The same check can be run on a Docker build host without mounting the checkout or credential file into the test container.
+
+```sh
+docker build -t mride-api:artifact-check .
+docker run --rm --network none --entrypoint sh mride-api:artifact-check -ec '
+  test -z "$(find /app -type f \( -name ".env*" -o -name "firebase-*.json" -o -name "*adminsdk*.json" \) -print -quit)"
+'
+```
 
 ## Scheduled backups and restore drill
 

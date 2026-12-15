@@ -69,8 +69,6 @@ func New(dbUrl string) (*gorm.DB, error) {
 		return nil, err
 	}
 
-	db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_user_fcm_tokens_user_device ON user_fcm_tokens(user_id, device_id)")
-	db.Exec("CREATE INDEX IF NOT EXISTS idx_ride_subscriptions_recurring_days ON ride_subscriptions USING gin(recurring_days)")
 	db.Exec("CREATE INDEX IF NOT EXISTS idx_subscription_subscribers_unique ON subscription_subscribers(subscription_id, subscriber_id) WHERE status = 'active'")
 
 	if !db.Migrator().HasTable(&services.UserConnection{}) {

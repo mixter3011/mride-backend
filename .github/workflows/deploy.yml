@@ -232,8 +232,13 @@ jobs:
           cache-from: type=local,src=/tmp/.buildx-cache
           cache-to: type=local,dest=/tmp/.buildx-cache-new,mode=max
           outputs: type=docker,dest=/tmp/mride-backend.tar
-          build-args: |
-            CI_BUILD=true
+
+      - name: Check runtime image for deployment secrets
+        run: |
+          docker load --input /tmp/mride-backend.tar
+          docker run --rm --network none --entrypoint sh "mride-backend:${GITHUB_SHA}" -ec '
+            test -z "$(find /app -type f \( -name ".env*" -o -name "firebase-*.json" -o -name "*adminsdk*.json" \) -print -quit)"
+          '
 
       - name: Move cache
         run: |

@@ -9,17 +9,11 @@ RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o main .
 
 FROM alpine:latest
 RUN apk --no-cache add ca-certificates tzdata wget
-RUN adduser -D -g '' appuser
+RUN addgroup -g 10001 appgroup && adduser -D -u 10001 -G appgroup appuser
 WORKDIR /app
 COPY --from=builder /app/cmd/server/main .
 RUN chmod +x main
-RUN chown appuser:appuser main
-
-ARG CI_BUILD=false
-
-RUN if [ "$CI_BUILD" = "false" ]; then echo "Production build - files will be copied"; fi
-RUN if [ "$CI_BUILD" = "false" ]; then cp .env . 2>/dev/null || echo "No .env file"; fi
-RUN if [ "$CI_BUILD" = "false" ]; then cp firebase-mridefront.json . 2>/dev/null || echo "No Firebase JSON"; fi
+RUN chown appuser:appgroup main
 
 USER appuser
 EXPOSE 8080
