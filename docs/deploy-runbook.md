@@ -239,3 +239,56 @@ email-verification rollout, Traefik recreation, or a rollback.
      -f "$release_dir/traefik-previous.yml" -f "$release_dir/traefik-rollback.yml" \
      up -d --no-deps --force-recreate --pull never traefik
    ```
+
+## Scheduled backups and restore drill
+
+Use the running production Compose project and a directory readable only by the operator. The script writes a custom-format archive, checks its size, and lists its table of contents before publishing the file. It keeps its own archives for 14 days and prints the verified archive path on success. [pg_dump](https://www.postgresql.org/docs/15/app-pgdump.html) · [pg_restore](https://www.postgresql.org/docs/15/app-pgrestore.html)
+
+```sh
+COMPOSE_PROJECT_NAME="$PROD_PROJECT" ./scripts/backup.sh
+```
+
+Schedule daily from an account authorized to use the production Docker project. Substitute the actual checkout, backup directory and Compose project. The run follows the cron host's timezone. Create the log directory with mode 0700 before adding the cron entry.
+
+```cron
+COMPOSE_PROJECT_NAME=mride
+15 2 * * * /srv/mride/scripts/backup.sh /srv/mride/backups >> /srv/mride/backups/cron.log 2>&1
+```
+
+Copy each validated archive to a private offsite destination with restricted credentials and encryption at rest. This example assumes the operator configured an encrypted `rclone` remote. Verify the copy before recording the backup as available offsite.
+
+```sh
+archive="$(COMPOSE_PROJECT_NAME="$PROD_PROJECT" ./scripts/backup.sh)" &&
+  rclone copyto "$archive" "mride-backup:postgres/$(basename "$archive")" &&
+  rclone check --one-way --include "/$(basename "$archive")" "$(dirname "$archive")" mride-backup:postgres
+```
+
+Run a restore drill on a separate Docker host using a verified archive and the PostgreSQL major version used in production. The scratch container has no published port or shared volume. The following block stops only the scratch container started by the drill.
+
+```sh
+(
+  set -eu
+  : "${archive:?Set archive to a verified PostgreSQL dump}"
+  scratch="mride-restore-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+  docker run --rm -d --network none --name "$scratch" \
+    -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=mride_restore_check postgres:15 >/dev/null
+  trap 'docker stop "$scratch" >/dev/null' EXIT
+  for attempt in $(seq 1 30); do
+    if docker exec "$scratch" pg_isready -h 127.0.0.1 -U postgres -d mride_restore_check; then
+      break
+    fi
+    sleep 2
+  done
+  docker exec "$scratch" pg_isready -h 127.0.0.1 -U postgres -d mride_restore_check
+  docker exec -i "$scratch" pg_restore --exit-on-error --no-owner --no-privileges \
+    -U postgres -d mride_restore_check < "$archive"
+  docker exec "$scratch" psql -X -v ON_ERROR_STOP=1 -U postgres -d mride_restore_check \
+    -c "SELECT to_regclass('public.users') AS users, to_regclass('public.rides') AS rides;"
+)
+```
+
+Confirm both tables appear and record the archive timestamp, duration and result without exporting restored personal data. Configure an external uptime check for `GET /healthz` at least every five minutes with an alert on repeated non-200 or timeout results. Check the same endpoint manually after deployment.
+
+```sh
+curl --fail --silent --show-error --max-time 10 "${API_BASE_URL}/healthz"
+```
