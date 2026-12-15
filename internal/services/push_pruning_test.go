@@ -193,3 +193,60 @@ func TestPushNotificationPayload(t *testing.T) {
 		require.Equal(t, fixture.thread, thread)
 	}
 }
+
+func TestPushInstallationTokenRotation(t *testing.T) {
+	db := setupPushTestDB(t)
+	require.NoError(t, db.AutoMigrate(&models.User{}, &models.Notification{}))
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	require.NoError(t, db.Exec("ALTER TABLE device_tokens ADD COLUMN auth_session_id text").Error)
+	require.NoError(t, db.Exec(`CREATE UNIQUE INDEX device_tokens_active_installation
+		ON device_tokens (user_id, platform, device_id) WHERE device_id IS NOT NULL AND is_active`).Error)
+	first := models.User{Email: "first@example.test"}
+	other := models.User{Email: "second@example.test"}
+	require.NoError(t, db.Create(&first).Error)
+	require.NoError(t, db.Create(&other).Error)
+	out := make(chan string, 2)
+	ws := new(MockWebSocketSvc)
+	svc := &PushNotificationSvc{db: db, webSocketSvc: ws, fcmClient: fixtureFCMSender(func(_ context.Context, msg *messaging.Message) (string, error) {
+		out <- msg.Token
+		return "fixture-sent", nil
+	})}
+	register := func(userID uint, token, platform string) {
+		t.Helper()
+		require.NoError(t, svc.RegisterDeviceTokenForInstallation(context.Background(), userID, "", token, platform, "fixture-installation"))
+	}
+	register(first.ID, "fixture-android-old", "android")
+	register(first.ID, "fixture-ios", "ios")
+	register(other.ID, "fixture-other", "android")
+	register(first.ID, "fixture-android-new", "android")
+	register(first.ID, "fixture-android-new", "android")
+	require.NoError(t, svc.RegisterDeviceTokenForSession(context.Background(), first.ID, "", "fixture-android-new", "android"))
+	var active []DeviceToken
+	require.NoError(t, db.Where("user_id = ? AND is_active", first.ID).Find(&active).Error)
+	require.Len(t, active, 2)
+	for _, token := range active {
+		require.NotNil(t, token.DeviceID)
+		require.Equal(t, "fixture-installation", *token.DeviceID)
+	}
+
+	n, err := svc.SendOperatorTestPush(first.ID)
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	var tokens []string
+	for range n {
+		select {
+		case token := <-out:
+			tokens = append(tokens, token)
+		case <-time.After(3 * time.Second):
+			t.Fatal("test push did not reach the fixture sender")
+		}
+	}
+	require.ElementsMatch(t, []string{"fixture-android-new", "fixture-ios"}, tokens)
+	require.Eventually(t, func() bool {
+		var sent int64
+		return db.Model(&PushNotificationLog{}).Where("status = ?", "sent").Count(&sent).Error == nil && sent == 2
+	}, time.Second, 10*time.Millisecond)
+}

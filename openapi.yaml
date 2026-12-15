@@ -664,7 +664,7 @@ paths:
   /push/register:
     post:
       summary: Register or refresh a push device token
-      description: Available when push delivery is configured. Registration associates the token with the signed-in account and current session and reactivates it if needed.
+      description: Available when push delivery is configured. Registration associates the token with the signed-in account and current session and reactivates it if needed. Supply a stable device_id to replace a rotated token for the same installation and platform.
       security:
         - bearerAuth: []
       requestBody:
@@ -677,6 +677,7 @@ paths:
               properties:
                 token: {type: string, minLength: 1}
                 platform: {type: string, enum: [ios, android, web]}
+                device_id: {type: string, maxLength: 128, pattern: "^[a-zA-Z0-9._:-]+$"}
       responses:
         '200':
           description: Device token registered successfully.
@@ -2160,6 +2161,8 @@ paths:
                               type: string
                             platform:
                               type: string
+                            device_id:
+                              type: string
                             is_active:
                               type: boolean
                             last_used:
@@ -3236,6 +3239,29 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/LegacyError'}
+  /admin/push/test:
+    post:
+      summary: Send a diagnostic push to the operator's own devices
+      description: Available with push configured and driver administration enabled. Requires a caller in DRIVER_ADMIN_USER_IDS.
+      security: [{bearerAuth: []}]
+      responses:
+        '202':
+          description: Test push accepted for the caller's registered devices.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: object
+                    required: [queued_devices]
+                    properties:
+                      queued_devices: {type: integer, minimum: 0}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '403': {description: driver_admin_required}
+        '503': {description: push_unavailable}
   /push/test:
     post:
       summary: Construct a test push notification payload

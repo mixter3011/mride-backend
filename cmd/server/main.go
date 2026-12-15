@@ -234,8 +234,10 @@ func main() {
 	recentEmail := middleware.RequireRecentEmailVerification(authSvc, reverifyPeriod)
 	requireAvatar := handlers.RequireAvatar(authSvc, cfg.AvatarRequired)
 	protected := r.Group("/", middleware.AuthMiddleware(jwtSvc), accountHandler.RequireActive, recentEmail)
+	driverAdminEnabled := strings.EqualFold(strings.TrimSpace(os.Getenv("DRIVER_ADMIN_ENABLED")), "true")
+	driverAdminIDs := os.Getenv("DRIVER_ADMIN_USER_IDS")
 	if err := handlers.RegisterDriverAdmin(protected, services.NewDriverAdmin(database, avatarPublisher),
-		strings.EqualFold(strings.TrimSpace(os.Getenv("DRIVER_ADMIN_ENABLED")), "true"), os.Getenv("DRIVER_ADMIN_USER_IDS")); err != nil {
+		driverAdminEnabled, driverAdminIDs); err != nil {
 		log.Fatal(err)
 	}
 
@@ -333,6 +335,13 @@ func main() {
 			protected.PUT("/push/preferences", pushNotificationHandler.UpdateNotificationPreferences)
 			protected.POST("/push/test", pushNotificationHandler.TestPushNotification)
 			protected.GET("/push/stats", pushNotificationHandler.GetPushNotificationStats)
+			if driverAdminEnabled {
+				guard, err := handlers.NewDriverAdminGuard(driverAdminIDs)
+				if err != nil {
+					log.Fatal(err)
+				}
+				protected.POST("/admin/push/test", guard, pushNotificationHandler.AdminTestPush)
+			}
 		}
 
 		protected.GET("/users/online", webSocketHandler.GetOnlineUsers)

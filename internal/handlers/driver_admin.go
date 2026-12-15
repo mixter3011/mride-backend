@@ -17,23 +17,11 @@ func RegisterDriverAdmin(protected *gin.RouterGroup, service *services.DriverAdm
 	if !enabled {
 		return nil
 	}
-	admins := make(map[int]bool)
-	for _, raw := range strings.Split(allowedIDs, ",") {
-		id, err := strconv.Atoi(strings.TrimSpace(raw))
-		if err != nil || id <= 0 {
-			return errors.New("DRIVER_ADMIN_USER_IDS must contain comma-separated positive user IDs")
-		}
-		admins[id] = true
+	guard, err := NewDriverAdminGuard(allowedIDs)
+	if err != nil {
+		return err
 	}
-	group := protected.Group("/admin", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
-		if !admins[c.GetInt("user_id")] {
-			c.Abort()
-			driverDocumentError(c, http.StatusForbidden, "driver_admin_required", "Driver review administrator access is required")
-			return
-		}
-		c.Next()
-	})
+	group := protected.Group("/admin", guard)
 	group.GET("/driver-documents", func(c *gin.Context) {
 		var before uint64
 		if raw, present := c.GetQuery("before"); present {
@@ -85,6 +73,26 @@ func RegisterDriverAdmin(protected *gin.RouterGroup, service *services.DriverAdm
 		c.Status(http.StatusNoContent)
 	})
 	return nil
+}
+
+func NewDriverAdminGuard(allowedIDs string) (gin.HandlerFunc, error) {
+	admins := make(map[int]bool)
+	for _, raw := range strings.Split(allowedIDs, ",") {
+		id, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil || id <= 0 {
+			return nil, errors.New("DRIVER_ADMIN_USER_IDS must contain comma-separated positive user IDs")
+		}
+		admins[id] = true
+	}
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		if !admins[c.GetInt("user_id")] {
+			c.Abort()
+			driverDocumentError(c, http.StatusForbidden, "driver_admin_required", "Driver review administrator access is required")
+			return
+		}
+		c.Next()
+	}, nil
 }
 
 func driverAdminTargetID(c *gin.Context) (uint, bool) {

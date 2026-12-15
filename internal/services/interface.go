@@ -44,9 +44,11 @@ type WebSocketInterface interface {
 type PushNotificationInterface interface {
 	RegisterDeviceToken(userID uint, token, platform string) error
 	RegisterDeviceTokenForSession(context.Context, uint, string, string, string) error
+	RegisterDeviceTokenForInstallation(context.Context, uint, string, string, string, string) error
 	UnregisterDeviceToken(userID uint, token string) error
 	GetUserDeviceTokens(userID uint) ([]DeviceToken, error)
 	SendPushNotification(userID uint, notification *models.Notification) error
+	SendOperatorTestPush(userID uint) (int, error)
 	ShouldSendPushNotification(userID uint, notificationType string) bool
 	UpdateNotificationPreferences(userID uint, prefs *NotificationPreference) error
 	GetNotificationPreferences(userID uint) (*NotificationPreference, error)
