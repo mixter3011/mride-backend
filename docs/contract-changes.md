@@ -7,11 +7,13 @@ This document summarizes the backend API contract for the Flutter client, tracks
 - Staging curl examples: [api-examples.md](api-examples.md)
 - Drift test: [openapi_test.go](../internal/contract/openapi_test.go) (`TestOpenAPIMatchesRouterRoutes` compares every route registered in `cmd/server/main.go` and its handler helpers against `openapi.yaml` and fails on drift).
 
-## T29a ride detail and roster
+## T29 ride detail, roster and cancellation
 
 `GET /rides/{id}` and `GET /ride/{id}` return a summary for signed-in users browsing an open upcoming ride and full detail for confirmed participants. Both prefixes also support `GET /{prefix}/{id}/passengers` for the driver and active passengers. Inaccessible rides and rosters return 404. The detail uses a masked plate and keeps the driver in both `data.driver` and `data.ride.driver`.
 
 On a shared ride, a confirmed passenger can read the driver's nullable `phone`. The driver can read only the confirmed passengers' nullable phones. On legacy ride cards, phone keys remain nullable and only co-travellers get values. The caller can read their own phone from `GET /me`.
+
+`POST /rides/{id}/cancel` and its singular alias let the driver cancel a one-off ride while retaining history. Active passengers receive `ride_cancelled` notifications. The existing notification preferences and online delivery policy apply. Send a unique `Idempotency-Key` for retryable cancellation. The legacy delete route is unchanged.
 
 ## T22: Contract completion (docs only; no application code changed)
 
@@ -37,7 +39,6 @@ The following routes are referenced by client planning docs or upcoming tasks an
 | Missing route | Feature | Status | Current workaround / planned task |
 |---|---|---|---|
 | `PUT /ride/{id}` (or `PATCH /ride/{id}`) | Ride edit | **missing** | Not implemented; drivers delete (`DELETE /ride/{id}/delete`) and recreate rides. |
-| `POST /ride/{id}/cancel` | Ride cancel | **missing** | Use `DELETE /ride/{id}/delete`. |
 | `GET /driver/documents` | Driver per-document status | **missing** | `GET /driver/status` returns only the account-wide `status` enum (`not_started`, `submitted`, `needs_review`, `verified`, `rejected`, `expired`). Per-document rows are admin-only (`GET /admin/driver-documents`). |
 | `POST /ride/{id}/location` | Live trip tracking | **missing** | Out of scope (deferred). `GET /ride/{id}/progress` is elapsed-time based. |
 

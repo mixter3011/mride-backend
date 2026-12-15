@@ -24,6 +24,7 @@ import (
 type RideService interface {
 	CreateRide(userID uint, req models.CreateRideReq) (*models.RideResp, error)
 	DeleteRide(userID, rideID uint) error
+	CancelRide(ctx context.Context, userID, rideID uint) error
 	GetAllUserRides(userID uint) ([]models.RideResp, error)
 	GetRideDetail(ctx context.Context, userID, rideID uint) (models.RideDetail, error)
 	SearchRides(from, to string, locationReq *models.SearchByLocationReq) ([]models.RideResp, error)
@@ -134,9 +135,31 @@ func writeRideMutationError(c *gin.Context, err error) {
 		rideVerificationError(c, http.StatusForbidden, "driver_not_verified", "Use a vehicle with current driver document approvals to create a ride")
 	case errors.Is(err, services.ErrDriverVerificationUnavailable):
 		rideVerificationError(c, http.StatusServiceUnavailable, "driver_verification_unavailable", "Could not check driver verification")
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		rideVerificationError(c, http.StatusNotFound, "ride_not_found", "Ride not found")
+	case errors.Is(err, services.ErrRideCancellationConflict):
+		rideVerificationError(c, http.StatusConflict, "ride_not_cancellable", "Ride cannot be cancelled in its current state")
+	case errors.Is(err, services.ErrRideCancellationFailed):
+		rideVerificationError(c, http.StatusInternalServerError, "ride_cancel_failed", "Could not cancel ride")
 	default:
 		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
 	}
+}
+
+func (h *RideHandler) CancelRide(c *gin.Context) {
+	caller := c.GetInt("user_id")
+	if caller <= 0 {
+		rideVerificationError(c, http.StatusUnauthorized, "unauthorized", "Authentication required")
+		return
+	}
+	rideID, err := strconv.ParseUint(c.Param("id"), 10, strconv.IntSize-1)
+	if err != nil || rideID == 0 {
+		rideVerificationError(c, http.StatusBadRequest, "invalid_ride_id", "Ride ID must be a positive integer")
+		return
+	}
+	h.writeRideMutation(c, uint(caller), "cancel", rideID, "Ride cancelled successfully", func(service RideService) (any, error) {
+		return nil, service.CancelRide(c.Request.Context(), uint(caller), uint(rideID))
+	})
 }
 
 func (h *RideHandler) DeleteRide(c *gin.Context) {

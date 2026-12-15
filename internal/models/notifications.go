@@ -49,6 +49,7 @@ type NotificationsResp struct {
 const (
 	NotificationTypeRideJoin      = "ride_join"
 	NotificationTypeRideDelete    = "ride_delete"
+	NotificationTypeRideCancelled = "ride_cancelled"
 	NotificationTypeRideLeave     = "ride_leave"
 	NotificationTypeRideStarted   = "ride_started"
 	NotificationTypeRideCompleted = "ride_completed"

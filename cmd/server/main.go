@@ -269,6 +269,8 @@ func main() {
 		protected.GET("/ride/:id", rideHandler.GetRide)
 		protected.GET("/rides/:id/passengers", rideHandler.GetRideRoster)
 		protected.GET("/ride/:id/passengers", rideHandler.GetRideRoster)
+		protected.POST("/rides/:id/cancel", rideHandler.CancelRide)
+		protected.POST("/ride/:id/cancel", rideHandler.CancelRide)
 		protected.POST("/ride/:id/join", requireAvatar, rideHandler.JoinRide)
 		protected.DELETE("/ride/:id/delete", rideHandler.DeleteRide)
 		protected.DELETE("/ride/:id/leave", rideHandler.LeaveRide)

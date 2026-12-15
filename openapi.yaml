@@ -16,10 +16,6 @@ x-missing-routes:
       feature: Ride edit
       status: missing
       notes: Not implemented; drivers delete and recreate rides instead.
-    - route: POST /ride/{id}/cancel
-      feature: Ride cancel
-      status: missing
-      notes: Only DELETE /ride/{id}/delete is registered for cancelling/deleting a ride.
     - route: GET /driver/documents
       feature: Driver per-document status
       status: missing
@@ -108,6 +104,35 @@ paths:
         '401': {$ref: '#/components/responses/LegacyAuthFailure'}
         '404': {$ref: '#/components/responses/RideDetailNotFound'}
         '500': {$ref: '#/components/responses/RideDetailFailed'}
+  /ride/{id}/cancel:
+    $ref: '#/paths/~1rides~1{id}~1cancel'
+  /rides/{id}/cancel:
+    post:
+      summary: Cancel a one-off ride as its driver
+      description: >
+        Keeps the ride and chat history, releases active seats, and records a ride_cancelled
+        notification for each affected passenger. A repeat with the same Idempotency-Key
+        replays the original success without publishing duplicate events.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+        - $ref: '#/components/parameters/RideIdempotencyKey'
+      responses:
+        '200':
+          description: Ride cancelled successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message: {type: string}
+        '400': {description: "invalid_ride_id or invalid_idempotency_key"}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '404': {$ref: '#/components/responses/RideDetailNotFound'}
+        '409': {description: "ride_not_cancellable or idempotency_key_conflict"}
+        '500': {description: ride_cancel_failed}
+        '503': {description: idempotency_unavailable}
   /rides/{id}/passengers:
     get:
       summary: Read the one-off ride roster

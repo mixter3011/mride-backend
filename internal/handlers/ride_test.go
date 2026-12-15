@@ -179,6 +179,10 @@ func (m *MockRideService) GetRideDetail(_ context.Context, userID, rideID uint) 
 	return args.Get(0).(models.RideDetail), args.Error(1)
 }
 
+func (m *MockRideService) CancelRide(_ context.Context, userID, rideID uint) error {
+	return m.Called(userID, rideID).Error(0)
+}
+
 func (m *MockRideService) SearchRides(from, to string, locationReq *models.SearchByLocationReq) ([]models.RideResp, error) {
 	args := m.Called(from, to, locationReq)
 	return args.Get(0).([]models.RideResp), args.Error(1)

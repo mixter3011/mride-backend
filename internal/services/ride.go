@@ -25,6 +25,8 @@ var (
 	ErrDriverNotVerified             = errors.New("driver or vehicle lacks current approvals")
 	ErrDriverVerificationUnavailable = errors.New("driver verification is unavailable")
 	ErrRideProgressNotFound          = errors.New("ride not found")
+	ErrRideCancellationConflict      = errors.New("ride cannot be cancelled in its current state")
+	ErrRideCancellationFailed        = errors.New("could not cancel ride")
 )
 
 type RideSvc struct {
@@ -270,6 +272,64 @@ func (r *RideSvc) DeleteRide(userID, rideID uint) error {
 			}
 		}
 	})
+	return nil
+}
+
+func (r *RideSvc) CancelRide(ctx context.Context, userID, rideID uint) error {
+	data, err := json.Marshal(models.NotificationData{RideID: rideID, UserID: userID, ActionType: "cancel"})
+	if err != nil {
+		return ErrRideCancellationFailed
+	}
+	var notices []models.Notification
+	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var ride models.Ride
+		// Join and cancel lock the same ride row before reading its active seats.
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id", "status").Where("id = ? AND user_id = ?", rideID, userID).Take(&ride).Error; err != nil {
+			return err
+		}
+		if !ride.SharesContactDetails() {
+			return ErrRideCancellationConflict
+		}
+		if err := tx.Model(&ride).Update("status", "cancelled").Error; err != nil {
+			return err
+		}
+		var passengers []models.RidePassenger
+		if err := tx.Model(&passengers).Where("ride_id = ? AND status = ?", rideID, "active").
+			Clauses(clause.Returning{Columns: []clause.Column{{Name: "passenger_id"}}}).
+			Update("status", "cancelled").Error; err != nil {
+			return err
+		}
+		recipients := make(map[uint]struct{}, len(passengers))
+		for _, passenger := range passengers {
+			if _, sent := recipients[passenger.PassengerID]; sent {
+				continue
+			}
+			recipients[passenger.PassengerID] = struct{}{}
+			notices = append(notices, models.Notification{
+				UserID: passenger.PassengerID, Type: models.NotificationTypeRideCancelled, Title: "Ride cancelled",
+				Message: "The driver cancelled the ride you joined.", Data: data,
+			})
+		}
+		if len(notices) == 0 {
+			return nil
+		}
+		return tx.CreateInBatches(&notices, 100).Error
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, ErrRideCancellationConflict) {
+			return err
+		}
+		return fmt.Errorf("%w: %w", ErrRideCancellationFailed, err)
+	}
+	r.publishRideChange(userID, rideID, "cancelled")
+	if notifier, ok := r.notificationSvc.(*NotificationSvc); ok && notifier != nil {
+		r.afterRideCommit(func(_ *gorm.DB) {
+			for i := range notices {
+				notifier.deliverNotification(&notices[i])
+			}
+		})
+	}
 	return nil
 }
 

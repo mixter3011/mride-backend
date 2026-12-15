@@ -327,7 +327,7 @@ func (p *PushNotificationSvc) ShouldSendPushNotification(userID uint, notificati
 		return pref.RideJoinEnabled
 	case models.NotificationTypeRideLeave:
 		return pref.RideLeaveEnabled
-	case models.NotificationTypeRideDelete, "subscription_deleted":
+	case models.NotificationTypeRideDelete, models.NotificationTypeRideCancelled, "subscription_deleted":
 		return pref.RideDeleteEnabled
 	case models.NotificationTypeRideStarted:
 		return pref.RideStartEnabled
