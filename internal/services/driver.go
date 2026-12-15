@@ -54,12 +54,13 @@ func (s *DriverSvc) Documents(ctx context.Context, userID int, required bool, nu
 			NumberCiphertext []byte
 			SubmittedAt      time.Time
 			Decision         string
+			ReasonCode       *string
 			Reviewed         bool
 			ApprovedExpiry   *time.Time
 			ReviewExpiry     *time.Time
 		}
 		err := tx.Table("driver_documents d").
-			Select("d.kind, d.object_key, d.number_ciphertext, d.created_at AS submitted_at, a.decision, "+
+			Select("d.kind, d.object_key, d.number_ciphertext, d.created_at AS submitted_at, a.decision, a.reason_code, "+
 				"r.reviewed_at IS NOT NULL AS reviewed, a.expires_on AS approved_expiry, r.expires_on AS review_expiry").
 			Joins("LEFT JOIN driver_document_decisions a ON a.document_id = d.id").
 			Joins("LEFT JOIN driver_document_reviews r ON r.document_id = d.id").
@@ -88,6 +89,9 @@ func (s *DriverSvc) Documents(ctx context.Context, userID int, required bool, nu
 					entry.Status = "rejected"
 					code := "manual_rejection"
 					entry.RejectionReasonCode = &code
+					if row.ReasonCode != nil {
+						entry.RejectionReasonCode = row.ReasonCode
+					}
 				case row.Decision == "approved" && row.ApprovedExpiry != nil:
 					expiry := row.ApprovedExpiry.Format(time.DateOnly)
 					entry.ExpiryDate = &expiry

@@ -78,7 +78,9 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T32 | Push delivery audit and fixes (Android heads-up banners and iOS foreground). Verify the Firebase init and fail loudly at startup when credentials are missing while `ENV=production`. Token registration upserts per device and platform. Build messages with a `notification` block plus `data` (`type`, `notification_id`, `ride_id`/`chat_id`, deep link). Android: `priority=high`, `channel_id=mride_default`. iOS: `apns-priority=10`, `sound=default`, `thread-id` per ride or chat, `badge` = unread count. Log per-send results (sent, failed, unregistered tokens pruned). Add an operator-only endpoint behind the admin allowlist that sends a test push to the caller's own devices | [x] | T31 | Tests with a fake FCM client for each payload field and pruning; startup fails in production without credentials; the test endpoint is admin-only; Operator actions list how to verify with a real device |
 | T32a | Require usable Firebase startup in production and build platform push payloads | [x] | T31 | Startup and fake FCM payload tests, structured results, stale-token pruning and Flutter handoff |
 | T32b | Upsert stable device registrations and add an allowlisted test push | [x] | T32a | A per-installation token refresh replaces the previous active token. Test push reaches only the allowed operator's own devices |
-| T34 | Operator review tool (no UI): `scripts/driver-review.sh` (or a small Go command) that, using the admin endpoints and the operator's token, lists documents in needs_review, fetches a short-lived signed URL for each image, and approves or rejects with a reason code; documented in `docs/deploy-runbook.md`, including the required env (`DRIVER_ADMIN_ENABLED`, `DRIVER_ADMIN_USER_IDS`, S3 docs bucket, encryption key, OCR sidecar) | [ ] | T33 | Dry-run documented; the script never prints raw numbers or tokens; non-admin tokens are rejected |
+| T34 | Operator review tool (no UI): `scripts/driver-review.sh` (or a small Go command) that, using the admin endpoints and the operator's token, lists documents in needs_review, fetches a short-lived signed URL for each image, and approves or rejects with a reason code; documented in `docs/deploy-runbook.md`, including the required env (`DRIVER_ADMIN_ENABLED`, `DRIVER_ADMIN_USER_IDS`, S3 docs bucket, encryption key, OCR sidecar) | [~] | T33 | Dry-run documented; the script never prints raw numbers or tokens; non-admin tokens are rejected |
+| T34a | Filter the pending driver review queue, authorize private downloads, and record decision reason codes | [x] | T33 | Admin authorization, reason persistence and two-minute signed download tests |
+| T34b | Provide the operator review CLI and rollout instructions | [ ] | T34a | List without raw numbers, store signed URLs privately, and support safe dry-run decisions |
 
 ### Completed
 
@@ -135,6 +137,8 @@ Full criteria, curl examples, and rollout notes are in [the completed-task archi
 Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
 
 ## Client contract changes (agent appends as it goes)
+
+- T34a adds an admin-only `needs_review` filter, two-minute private image downloads, and optional controlled reason codes on review decisions. A driver sees the saved reason code for their latest rejected document through `GET /driver/documents`.
 
 - T33 adds caller-only `GET /driver/documents` with `dl`, `rc` and `insurance` entries and the verification flags. Unavailable values are null. Only the last four characters of a decryptable number can be visible. The existing account-wide status endpoint keeps its response shape.
 
@@ -658,6 +662,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-15 — T34a — done
+
+- Added an allowlisted review queue filter, short-lived signed downloads for pending documents, and decision reason codes persisted in status and audit data.
+- Next is T34b for the operator CLI and dry run.
+- Startup applies migration 000022. Private review downloads need the existing S3 principal to have GetObject on the driver document prefix.
 
 ### 2026-12-15 — T33 — done
 

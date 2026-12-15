@@ -32,12 +32,29 @@ func RegisterDriverAdmin(protected *gin.RouterGroup, service *services.DriverAdm
 				return
 			}
 		}
-		docs, err := service.List(c.Request.Context(), uint(before))
+		status := c.Query("status")
+		if status != "" && status != "needs_review" {
+			driverDocumentError(c, http.StatusBadRequest, "invalid_driver_review_status", "Status must be needs_review")
+			return
+		}
+		docs, err := service.List(c.Request.Context(), uint(before), status == "needs_review")
 		if err != nil {
 			writeDriverAdminError(c, err)
 			return
 		}
 		utils.SuccJSON(c, "Driver documents retrieved", docs)
+	})
+	group.GET("/driver-documents/:id/image", func(c *gin.Context) {
+		id, ok := driverAdminTargetID(c)
+		if !ok {
+			return
+		}
+		link, err := service.ReviewDownload(c.Request.Context(), id)
+		if err != nil {
+			writeDriverAdminError(c, err)
+			return
+		}
+		utils.SuccJSON(c, "Driver document download authorized", link)
 	})
 	decision := func(approve bool) gin.HandlerFunc {
 		return func(c *gin.Context) {
@@ -47,12 +64,13 @@ func RegisterDriverAdmin(protected *gin.RouterGroup, service *services.DriverAdm
 			}
 			var input struct {
 				Expiry string `json:"expires_on"`
+				Reason string `json:"reason_code"`
 			}
-			if approve && c.Request.ContentLength != 0 && c.ShouldBindJSON(&input) != nil {
-				driverDocumentError(c, http.StatusBadRequest, "invalid_driver_decision", "Provide an expiry date in YYYY-MM-DD")
+			if c.Request.ContentLength != 0 && c.ShouldBindJSON(&input) != nil {
+				driverDocumentError(c, http.StatusBadRequest, "invalid_driver_decision", "Provide a JSON decision with an optional reason code and expiry date")
 				return
 			}
-			if err := service.Decide(c.Request.Context(), c.GetInt("user_id"), id, approve, input.Expiry); err != nil {
+			if err := service.Decide(c.Request.Context(), c.GetInt("user_id"), id, approve, input.Expiry, input.Reason); err != nil {
 				writeDriverAdminError(c, err)
 				return
 			}
@@ -112,6 +130,8 @@ func writeDriverAdminError(c *gin.Context, err error) {
 		driverDocumentError(c, http.StatusConflict, "driver_document_superseded", err.Error())
 	case errors.Is(err, services.ErrDriverAdminExpiry):
 		driverDocumentError(c, http.StatusBadRequest, "invalid_driver_expiry", err.Error())
+	case errors.Is(err, services.ErrDriverAdminReason):
+		driverDocumentError(c, http.StatusBadRequest, "invalid_driver_reason_code", err.Error())
 	default:
 		driverDocumentError(c, http.StatusServiceUnavailable, "driver_admin_unavailable", "Driver administration is temporarily unavailable")
 	}

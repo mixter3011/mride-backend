@@ -239,7 +239,7 @@ func main() {
 	protected := r.Group("/", middleware.AuthMiddleware(jwtSvc), accountHandler.RequireActive, recentEmail)
 	driverAdminEnabled := strings.EqualFold(strings.TrimSpace(os.Getenv("DRIVER_ADMIN_ENABLED")), "true")
 	driverAdminIDs := os.Getenv("DRIVER_ADMIN_USER_IDS")
-	if err := handlers.RegisterDriverAdmin(protected, services.NewDriverAdmin(database, avatarPublisher),
+	if err := handlers.RegisterDriverAdmin(protected, services.NewDriverAdmin(database, avatarPublisher, documentStorage),
 		driverAdminEnabled, driverAdminIDs); err != nil {
 		log.Fatal(err)
 	}
