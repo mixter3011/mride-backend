@@ -324,3 +324,43 @@ Confirm both tables appear and record the archive timestamp, duration and result
 ```sh
 curl --fail --silent --show-error --max-time 10 "${API_BASE_URL}/healthz"
 ```
+
+## Driver document review CLI
+
+Enable `DRIVER_ADMIN_ENABLED=true` and set `DRIVER_ADMIN_USER_IDS` to comma-separated positive account IDs. The same operator signs in normally and supplies their access token. The review queue needs a private `DRIVER_DOCUMENTS_S3_BUCKET` distinct from `AVATAR_S3_BUCKET`, a stable base64-encoded 32-byte `DRIVER_DOCUMENT_ENCRYPTION_KEY`, and S3 `GetObject` on `driver-documents/`. Enable the OCR sidecar with `DRIVER_OCR_ENDPOINT=http://driver-ocr:8081/extract` and the internal OCR Compose override. See the production setup above for startup and backups. With the review feature off, these routes return 404. A signed-in account outside the allowlist receives 403.
+
+Run from a trusted machine and a shell with tracing disabled. Keep the link and image in a private session directory. The link is a bearer credential valid for up to 120 seconds. The CLI prints an ID, kind, submission time and OCR expiry when present. It leaves tokens, signed URLs and document numbers out of its output.
+
+```bash
+set +x
+umask 077
+review_dir="$(mktemp -d)"
+go build -o "$review_dir/driver-review" ./cmd/driver-review
+review="$review_dir/driver-review"
+read -r -p 'API HTTPS origin: ' MRIDE_REVIEW_API
+read -r -s -p 'Operator access token: ' MRIDE_REVIEW_TOKEN
+printf '\n'
+export MRIDE_REVIEW_API MRIDE_REVIEW_TOKEN
+
+"$review" list
+# Pass the last ID as --before to page older records.
+read -r -p 'Review document ID: ' REVIEW_ID
+"$review" image --id "$REVIEW_ID" --out "$review_dir/download.url"
+IFS= read -r signed_url < "$review_dir/download.url"
+printf 'url = "%s"\n' "$signed_url" |
+  curl --proto '=https' --fail --silent --config - --output "$review_dir/document"
+unset signed_url
+```
+
+Open the downloaded file locally and confirm the review before submitting. An approval uses `verified`; supply `--expires-on YYYY-MM-DD` if the OCR expiry is unavailable or needs correction. Rejection codes are `unreadable`, `expired`, `mismatch`, `duplicate`, `invalid_document`, and `other`. Dry run validates arguments locally without requesting a link or recording a decision.
+
+```bash
+"$review" approve --id "$REVIEW_ID" --reason verified --dry-run
+"$review" reject --id "$REVIEW_ID" --reason unreadable --dry-run
+# Run only the reviewed decision, with --dry-run removed.
+unset MRIDE_REVIEW_TOKEN
+rm -f -- "$review_dir/download.url" "$review_dir/document" "$review_dir/driver-review"
+rmdir -- "$review_dir"
+```
+
+The CLI uses GET `/admin/driver-documents?status=needs_review&before=<id>` (omit the cursor on page one), GET `/admin/driver-documents/<id>/image`, and POST `/admin/driver-documents/<id>/approve` or `/reject` with a JSON `reason_code`. Decisions return 204. Re-list when a document is superseded or decided. Store any copy of the actual document only in the approved review environment.

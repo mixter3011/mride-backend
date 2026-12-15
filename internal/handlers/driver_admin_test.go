@@ -128,6 +128,7 @@ func TestDriverAdminRoutes(t *testing.T) {
 	require.Contains(t, link, "X-Amz-Expires=120")
 	require.NotContains(t, link, "private-number")
 	call(router, "GET", list+"/999/image", adminToken, "", http.StatusNotFound)
+	call(router, "GET", list+"/2/image", adminToken, "", http.StatusNotFound)
 
 	call(router, "POST", list+"/0/approve", adminToken, "", http.StatusBadRequest)
 	call(router, "POST", list+"/99/reject", adminToken, "", http.StatusNotFound)

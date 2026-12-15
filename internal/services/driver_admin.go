@@ -116,6 +116,7 @@ func (s *DriverAdmin) ReviewDownload(ctx context.Context, documentID uint) (Driv
 	var document driverDocument
 	if err := s.db.WithContext(ctx).Table("driver_documents d").Select("d.object_key").Where("d.id = ?", documentID).
 		Where(latestDriverDocument).
+		Where("EXISTS (SELECT 1 FROM driver_document_reviews r WHERE r.document_id = d.id AND r.reviewed_at IS NOT NULL)").
 		Where("NOT EXISTS (SELECT 1 FROM driver_document_decisions a WHERE a.document_id = d.id)").
 		Take(&document).Error; err != nil {
 		return DriverReviewDownload{}, driverAdminLookupError(err)

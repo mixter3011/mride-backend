@@ -78,9 +78,9 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T32 | Push delivery audit and fixes (Android heads-up banners and iOS foreground). Verify the Firebase init and fail loudly at startup when credentials are missing while `ENV=production`. Token registration upserts per device and platform. Build messages with a `notification` block plus `data` (`type`, `notification_id`, `ride_id`/`chat_id`, deep link). Android: `priority=high`, `channel_id=mride_default`. iOS: `apns-priority=10`, `sound=default`, `thread-id` per ride or chat, `badge` = unread count. Log per-send results (sent, failed, unregistered tokens pruned). Add an operator-only endpoint behind the admin allowlist that sends a test push to the caller's own devices | [x] | T31 | Tests with a fake FCM client for each payload field and pruning; startup fails in production without credentials; the test endpoint is admin-only; Operator actions list how to verify with a real device |
 | T32a | Require usable Firebase startup in production and build platform push payloads | [x] | T31 | Startup and fake FCM payload tests, structured results, stale-token pruning and Flutter handoff |
 | T32b | Upsert stable device registrations and add an allowlisted test push | [x] | T32a | A per-installation token refresh replaces the previous active token. Test push reaches only the allowed operator's own devices |
-| T34 | Operator review tool (no UI): `scripts/driver-review.sh` (or a small Go command) that, using the admin endpoints and the operator's token, lists documents in needs_review, fetches a short-lived signed URL for each image, and approves or rejects with a reason code; documented in `docs/deploy-runbook.md`, including the required env (`DRIVER_ADMIN_ENABLED`, `DRIVER_ADMIN_USER_IDS`, S3 docs bucket, encryption key, OCR sidecar) | [~] | T33 | Dry-run documented; the script never prints raw numbers or tokens; non-admin tokens are rejected |
+| T34 | Operator review tool (no UI): `scripts/driver-review.sh` (or a small Go command) that, using the admin endpoints and the operator's token, lists documents in needs_review, fetches a short-lived signed URL for each image, and approves or rejects with a reason code; documented in `docs/deploy-runbook.md`, including the required env (`DRIVER_ADMIN_ENABLED`, `DRIVER_ADMIN_USER_IDS`, S3 docs bucket, encryption key, OCR sidecar) | [x] | T33 | Dry-run documented; the script never prints raw numbers or tokens; non-admin tokens are rejected |
 | T34a | Filter the pending driver review queue, authorize private downloads, and record decision reason codes | [x] | T33 | Admin authorization, reason persistence and two-minute signed download tests |
-| T34b | Provide the operator review CLI and rollout instructions | [ ] | T34a | List without raw numbers, store signed URLs privately, and support safe dry-run decisions |
+| T34b | Provide the operator review CLI and rollout instructions | [x] | T34a | List without raw numbers, store signed URLs privately, and support safe dry-run decisions |
 
 ### Completed
 
@@ -402,6 +402,8 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Operator actions
 
+- T34: Before reviewing, deploy migration 000022 through the normal startup after a verified backup and grant the runtime IAM user `s3:GetObject` on the private driver-document prefix. Use the [operator CLI and dry-run commands](deploy-runbook.md#driver-document-review-cli).
+
 - T33 requires no migration. After the normal API rebuild, check the statuses with a test driver account. The verification flag follows the existing `REQUIRE_DRIVER_VERIFICATION` setting.
 
   ```sh
@@ -662,6 +664,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-15 — T34b — done
+
+- Added the Go review CLI, with a paged metadata-only queue, 0600 signed-link files, and dry-run approval or rejection with reason codes. Downloads are restricted to the current OCR-reviewed pending document.
+- Next is release verification and the December 15 runbook. The operator review commands and configuration are in the deployment runbook.
+- Real S3 and operator review remain deployment smoke checks. Local tests use synthetic document metadata and an HTTPS test API.
 
 ### 2026-12-15 — T34a — done
 

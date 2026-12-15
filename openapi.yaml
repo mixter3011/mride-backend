@@ -1872,7 +1872,7 @@ paths:
   /admin/driver-documents/{id}/image:
     get:
       summary: Authorize a short-lived private download for document review
-      description: Available only to configured administrators for the latest undecided document.
+      description: Available only to configured administrators for the latest OCR-reviewed, undecided document.
       security: [{bearerAuth: []}]
       parameters:
         - $ref: '#/components/parameters/DriverAdminTarget'
@@ -1898,7 +1898,7 @@ paths:
         '400': {description: Invalid document ID.}
         '401': {$ref: '#/components/responses/AuthFailure'}
         '403': {description: Driver administrator access is required.}
-        '404': {description: The document is missing, superseded, or already decided.}
+        '404': {description: The document is missing, superseded, not yet reviewed by OCR, or already decided.}
         '503': {description: Driver review storage is temporarily unavailable.}
   /admin/driver-documents/{id}/approve:
     post:
