@@ -82,7 +82,7 @@ func TestPushPrunesOnlyCurrentUnregisteredToken(t *testing.T) {
 				svc.fcmClient, err = app.Messaging(context.Background())
 				require.NoError(t, err)
 			}
-			svc.sendToDevice(initial, &models.Notification{ID: 1, Title: "Fixture"}, nil)
+			svc.sendToDevice(initial, &models.Notification{ID: 1, Title: "Fixture"}, nil, "", nil)
 			var device DeviceToken
 			require.NoError(t, db.First(&device, initial.ID).Error)
 			require.Equal(t, tc.active, device.IsActive)
@@ -137,4 +137,59 @@ func TestAccountPreferencesSuppressPush(t *testing.T) {
 		return db.Model(&PushNotificationLog{}).Count(&count).Error == nil && count == 1
 	}, 3*time.Second, 10*time.Millisecond)
 	require.Empty(t, sent)
+}
+
+func TestPushNotificationPayload(t *testing.T) {
+	db := setupPushTestDB(t)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	require.NoError(t, db.AutoMigrate(&models.Notification{}))
+	out := make(chan *messaging.Message, 1)
+	svc := &PushNotificationSvc{db: db, fcmClient: fixtureFCMSender(func(_ context.Context, message *messaging.Message) (string, error) {
+		out <- message
+		return "fixture-delivery", nil
+	})}
+	require.NoError(t, svc.RegisterDeviceToken(1, "fixture-fcm-token", "ios"))
+	notice := models.Notification{UserID: 1, Type: "chat_message", Title: "Fixture", Message: "Synthetic alert",
+		Data: []byte(`{"ride_id":22,"conversation_kind":"subscription","sender_id":2}`)}
+	require.NoError(t, db.Create(&notice).Error)
+	require.NoError(t, db.Create(&models.Notification{UserID: 2, Type: "chat_message"}).Error)
+	require.NoError(t, svc.SendPushNotification(1, &notice))
+	var msg *messaging.Message
+	select {
+	case msg = <-out:
+	case <-time.After(3 * time.Second):
+		t.Fatal("fixture push was not sent")
+	}
+	require.Equal(t, "Fixture", msg.Notification.Title)
+	require.Equal(t, "Synthetic alert", msg.Notification.Body)
+	require.Equal(t, map[string]string{
+		"ride_id": "22", "subscription_id": "22", "chat_id": "22", "conversation_kind": "subscription",
+		"sender_id": "2", "type": "chat_message", "notification_id": fmt.Sprint(notice.ID),
+		"deep_link": "/subscriptions/22/chat",
+	}, msg.Data)
+	require.Equal(t, "high", msg.Android.Priority)
+	require.Equal(t, "mride_default", msg.Android.Notification.ChannelID)
+	require.Equal(t, "10", msg.APNS.Headers["apns-priority"])
+	require.Equal(t, "alert", msg.APNS.Headers["apns-push-type"])
+	require.Equal(t, "default", msg.APNS.Payload.Aps.Sound)
+	require.Equal(t, "subscription-chat:22", msg.APNS.Payload.Aps.ThreadID)
+	require.NotNil(t, msg.APNS.Payload.Aps.Badge)
+	require.Equal(t, 1, *msg.APNS.Payload.Aps.Badge)
+	require.Eventually(t, func() bool {
+		var result PushNotificationLog
+		return db.Take(&result).Error == nil && result.Status == "sent"
+	}, time.Second, 10*time.Millisecond)
+
+	for _, fixture := range []struct{ kind, raw, link, thread string }{
+		{"ride_cancelled", `{"ride_id":42}`, "/rides/42", "ride:42"},
+		{"chat_message", `{"ride_id":42,"conversation_kind":"ride"}`, "/rides/42/chat", "ride-chat:42"},
+		{"test", "", "/notifications", "test"},
+	} {
+		data, thread := pushNotificationData(&models.Notification{Type: fixture.kind, Data: []byte(fixture.raw)})
+		require.Equal(t, fixture.link, data["deep_link"])
+		require.Equal(t, fixture.thread, thread)
+	}
 }

@@ -70,6 +70,11 @@ x-ride-chat-authorization:
   description: >
     Ride chat requires the driver or an active passenger. Completed passengers can access
     archived conversations for completed or expired rides. Live delivery goes to active participants.
+x-push-delivery:
+  notification: [title, body]
+  stringData: [type, notification_id, ride_id, chat_id, deep_link]
+  android: {priority: high, channel_id: mride_default}
+  apns: {apns-priority: "10", sound: default, badge: recipient_unread_count, thread-id: ride_or_chat}
 paths:
   /ride/{id}:
     $ref: '#/paths/~1rides~1{id}'

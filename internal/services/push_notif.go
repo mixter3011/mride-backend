@@ -1,11 +1,14 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
+	"strconv"
 	"time"
 
 	firebase "firebase.google.com/go/v4"
@@ -198,7 +201,10 @@ func (p *PushNotificationSvc) SendPushNotification(userID uint, notification *mo
 		log.Printf("User %d is online via WebSocket, skipping push notification", userID)
 		return nil
 	}
+	return p.sendPushDevices(userID, notification)
+}
 
+func (p *PushNotificationSvc) sendPushDevices(userID uint, notification *models.Notification) error {
 	tokens, err := p.GetUserDeviceTokens(userID)
 	if err != nil {
 		return fmt.Errorf("failed to get device tokens: %w", err)
@@ -209,26 +215,62 @@ func (p *PushNotificationSvc) SendPushNotification(userID uint, notification *mo
 		return nil
 	}
 
-	var notificationData map[string]interface{}
-	if err := json.Unmarshal(notification.Data, &notificationData); err != nil || notificationData == nil {
-		notificationData = make(map[string]interface{})
+	var count int64
+	var badge *int
+	if err := p.db.Model(&models.Notification{}).Where("user_id = ? AND read = ?", userID, false).
+		Count(&count).Error; err == nil {
+		value := int(count)
+		badge = &value
+	} else {
+		slog.Warn("push_unread_count_failed", "user_id", userID)
 	}
-
-	notificationData["notification_id"] = notification.ID
-
-	dataMap := make(map[string]string)
-	for key, value := range notificationData {
-		dataMap[key] = fmt.Sprintf("%v", value)
-	}
-
+	data, threadID := pushNotificationData(notification)
 	for _, deviceToken := range tokens {
-		go p.sendToDevice(deviceToken, notification, dataMap)
+		go p.sendToDevice(deviceToken, notification, data, threadID, badge)
 	}
 
 	return nil
 }
 
-func (p *PushNotificationSvc) sendToDevice(deviceToken DeviceToken, notification *models.Notification, data map[string]string) {
+func pushNotificationData(notification *models.Notification) (map[string]string, string) {
+	var legacy map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(notification.Data))
+	decoder.UseNumber()
+	_ = decoder.Decode(&legacy)
+	data := make(map[string]string, len(legacy)+4)
+	for key, value := range legacy {
+		data[key] = fmt.Sprint(value)
+	}
+	data["type"] = notification.Type
+	data["notification_id"] = strconv.FormatUint(uint64(notification.ID), 10)
+	item := notificationListItem(*notification)
+	data["deep_link"] = "/notifications"
+	if item.DeepLink != "" {
+		data["deep_link"] = item.DeepLink
+	}
+	threadID := notification.Type
+	if meta := item.Metadata; meta != nil {
+		switch {
+		case meta.RideID != 0:
+			data["ride_id"] = strconv.FormatUint(uint64(meta.RideID), 10)
+			threadID = "ride:" + data["ride_id"]
+			if notification.Type == "chat_message" {
+				data["chat_id"] = data["ride_id"]
+				threadID = "ride-chat:" + data["chat_id"]
+			}
+		case meta.SubscriptionID != 0:
+			data["subscription_id"] = strconv.FormatUint(uint64(meta.SubscriptionID), 10)
+			threadID = "subscription:" + data["subscription_id"]
+			if notification.Type == "chat_message" {
+				data["chat_id"] = data["subscription_id"]
+				threadID = "subscription-chat:" + data["chat_id"]
+			}
+		}
+	}
+	return data, threadID
+}
+
+func (p *PushNotificationSvc) sendToDevice(deviceToken DeviceToken, notification *models.Notification, data map[string]string, threadID string, badge *int) {
 	message := &messaging.Message{
 		Token: deviceToken.Token,
 		Notification: &messaging.Notification{
@@ -240,7 +282,7 @@ func (p *PushNotificationSvc) sendToDevice(deviceToken DeviceToken, notification
 			Priority: "high",
 			Notification: &messaging.AndroidNotification{
 				Sound:        "default",
-				ChannelID:    "ride_notifications",
+				ChannelID:    "mride_default",
 				Priority:     messaging.PriorityHigh,
 				DefaultSound: true,
 				Tag:          fmt.Sprintf("notification_%d", notification.ID),
@@ -248,12 +290,14 @@ func (p *PushNotificationSvc) sendToDevice(deviceToken DeviceToken, notification
 		},
 		APNS: &messaging.APNSConfig{
 			Headers: map[string]string{
-				"apns-priority": "10",
+				"apns-priority":  "10",
+				"apns-push-type": "alert",
 			},
 			Payload: &messaging.APNSPayload{
 				Aps: &messaging.Aps{
 					Sound:            "default",
-					Badge:            nil,
+					Badge:            badge,
+					ThreadID:         threadID,
 					ContentAvailable: true,
 					MutableContent:   true,
 				},
@@ -274,6 +318,7 @@ func (p *PushNotificationSvc) sendToDevice(deviceToken DeviceToken, notification
 		SentAt:         time.Now(),
 	}
 
+	pruned := false
 	if err != nil {
 		logEntry.Status = "failed"
 		logEntry.ErrorMessage = "send_failed"
@@ -286,16 +331,17 @@ func (p *PushNotificationSvc) sendToDevice(deviceToken DeviceToken, notification
 					deviceToken.ID, deviceToken.UserID, deviceToken.LastUsed, true).
 				Update("is_active", false)
 			if result.Error != nil {
-				log.Printf("Failed to deactivate unregistered push device %d", deviceToken.ID)
+				slog.Warn("push_token_prune_failed", "device_id", deviceToken.ID)
 			}
+			pruned = result.Error == nil && result.RowsAffected > 0
 		case messaging.IsInvalidArgument(err):
 			logEntry.ErrorMessage = "invalid_argument"
 		}
-		log.Printf("Push delivery to device %d failed (%s)", deviceToken.ID, logEntry.ErrorMessage)
 	} else {
 		logEntry.Status = "sent"
-		log.Printf("Push notification sent successfully to device %d, message ID: %s", deviceToken.ID, messageID)
 	}
+	slog.Info("push_delivery", "device_id", deviceToken.ID, "notification_id", notification.ID,
+		"status", logEntry.Status, "reason", logEntry.ErrorMessage, "pruned", pruned)
 
 	if err := p.db.Create(&logEntry).Error; err != nil {
 		log.Printf("Failed to create push notification log: %v", err)

@@ -30,6 +30,10 @@ func main() {
 	if err := cfg.ValidateJWTSecret(); err != nil {
 		log.Fatal(err)
 	}
+	requireFirebase := strings.EqualFold(strings.TrimSpace(cfg.Environment), "production")
+	if requireFirebase && strings.TrimSpace(cfg.FirebaseCredentials) == "" {
+		log.Fatal("Firebase credentials are required in production. Set FIREBASE_CREDENTIALS_FILE or FIREBASE_CREDENTIALS.")
+	}
 	reverifyPeriod, err := cfg.ReverificationPeriod()
 	if err != nil {
 		log.Fatal(err)
@@ -134,6 +138,9 @@ func main() {
 		notificationSvc,
 	)
 	if err != nil {
+		if requireFirebase {
+			log.Fatal("Firebase initialization failed in production: ", err)
+		}
 		log.Printf("Warning: Failed to initialize push notification service: %v", err)
 		log.Println("Push notifications will be disabled")
 	} else {

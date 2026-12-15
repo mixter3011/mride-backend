@@ -75,7 +75,9 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T31b | Emit committed `ride_changed` events | [x] | T31a | Cover both create paths, join, leave, cancel and ride updates. Exclude all actor sockets and skip idempotent replays |
 | T31c | Publish recipient-only notification rows and unread counts | [x] | T31a | Cover each producer and preserve the installed-client payload during rollout |
 | T31d | Publish typed ride and subscription chat events, `client_msg_id` acknowledgements and unread updates | [x] | T31a, T31c | Preserve existing chat payloads during rollout and cover cross-chat authorization |
-| T32 | Push delivery audit and fixes (Android heads-up banners and iOS foreground). Verify the Firebase init and fail loudly at startup when credentials are missing while `ENV=production`. Token registration upserts per device and platform. Build messages with a `notification` block plus `data` (`type`, `notification_id`, `ride_id`/`chat_id`, deep link). Android: `priority=high`, `channel_id=mride_default`. iOS: `apns-priority=10`, `sound=default`, `thread-id` per ride or chat, `badge` = unread count. Log per-send results (sent, failed, unregistered tokens pruned). Add an operator-only endpoint behind the admin allowlist that sends a test push to the caller's own devices | [ ] | T31 | Tests with a fake FCM client for each payload field and pruning; startup fails in production without credentials; the test endpoint is admin-only; Operator actions list how to verify with a real device |
+| T32 | Push delivery audit and fixes (Android heads-up banners and iOS foreground). Verify the Firebase init and fail loudly at startup when credentials are missing while `ENV=production`. Token registration upserts per device and platform. Build messages with a `notification` block plus `data` (`type`, `notification_id`, `ride_id`/`chat_id`, deep link). Android: `priority=high`, `channel_id=mride_default`. iOS: `apns-priority=10`, `sound=default`, `thread-id` per ride or chat, `badge` = unread count. Log per-send results (sent, failed, unregistered tokens pruned). Add an operator-only endpoint behind the admin allowlist that sends a test push to the caller's own devices | [~] | T31 | Tests with a fake FCM client for each payload field and pruning; startup fails in production without credentials; the test endpoint is admin-only; Operator actions list how to verify with a real device |
+| T32a | Require usable Firebase startup in production and build platform push payloads | [x] | T31 | Startup and fake FCM payload tests, structured results, stale-token pruning and Flutter handoff |
+| T32b | Upsert stable device registrations and add an allowlisted test push | [ ] | T32a | A per-installation token refresh replaces the previous active token. Test push reaches only the allowed operator's own devices |
 | T34 | Operator review tool (no UI): `scripts/driver-review.sh` (or a small Go command) that, using the admin endpoints and the operator's token, lists documents in needs_review, fetches a short-lived signed URL for each image, and approves or rejects with a reason code; documented in `docs/deploy-runbook.md`, including the required env (`DRIVER_ADMIN_ENABLED`, `DRIVER_ADMIN_USER_IDS`, S3 docs bucket, encryption key, OCR sidecar) | [ ] | T33 | Dry-run documented; the script never prints raw numbers or tokens; non-admin tokens are rejected |
 
 ### Completed
@@ -133,6 +135,8 @@ Full criteria, curl examples, and rollout notes are in [the completed-task archi
 Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
 
 ## Client contract changes (agent appends as it goes)
+
+- T32a push payloads include a visible notification, string metadata with `type`, `notification_id`, ride or chat identifiers where applicable, and `deep_link`. Flutter must create the high-importance `mride_default` Android channel, handle foreground messages, and enable iOS foreground presentation for banners, sound and badges. [Firebase Flutter message handling](https://firebase.google.com/docs/cloud-messaging/flutter/receive-messages)
 
 - T29b adds driver-only cancellation at `POST /rides/{id}/cancel` and `POST /ride/{id}/cancel`. It releases seats, retains stored history, and records `ride_cancelled` notifications. An idempotent retry replays the original success. A fresh cancellation of an already-cancelled, completed, or expired ride returns 409. Missing and non-owned rides return 404.
 
@@ -390,6 +394,8 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Operator actions
 
+- T32a requires working Firebase service-account credentials before starting the API with `ENV=production`. Configure `FIREBASE_CREDENTIALS_FILE` or `FIREBASE_CREDENTIALS` and match the production project in `FIREBASE_PROJECT_ID`. Use the [deployment runbook](deploy-runbook.md), then check service startup and the `push_delivery` records. In a device smoke test, verify Android heads-up, iOS foreground presentation, the app badge, and the notification deep link. [FCM message fields](https://firebase.google.com/docs/reference/fcm/rest/v1/projects.messages)
+
 - T29b needs the existing ride-idempotency migration from T16e and the standard API rebuild. Smoke-test on a fixture ride with a joined passenger. Repeat with the same key and verify that the passenger receives one notification and the active seat is released.
 
   ```sh
@@ -626,6 +632,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-15 — T32a — done
+
+- Added production Firebase startup checks, the Android channel and priority, APNs grouping and badges, deep links, and structured send and prune results.
+- Next is T32b for device registration and the administrator's own-device diagnostic.
+- Fake FCM covers payloads and pruning. Real-device presentation depends on the Flutter settings in Client contract changes.
 
 ### 2026-12-15 — T29b — done
 
