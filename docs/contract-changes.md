@@ -7,6 +7,12 @@ This document summarizes the backend API contract for the Flutter client, tracks
 - Staging curl examples: [api-examples.md](api-examples.md)
 - Drift test: [openapi_test.go](../internal/contract/openapi_test.go) (`TestOpenAPIMatchesRouterRoutes` compares every route registered in `cmd/server/main.go` and its handler helpers against `openapi.yaml` and fails on drift).
 
+## T29a ride detail and roster
+
+`GET /rides/{id}` and `GET /ride/{id}` return a summary for signed-in users browsing an open upcoming ride and full detail for confirmed participants. Both prefixes also support `GET /{prefix}/{id}/passengers` for the driver and active passengers. Inaccessible rides and rosters return 404. The detail uses a masked plate and keeps the driver in both `data.driver` and `data.ride.driver`.
+
+On a shared ride, a confirmed passenger can read the driver's nullable `phone`. The driver can read only the confirmed passengers' nullable phones. On legacy ride cards, phone keys remain nullable and only co-travellers get values. The caller can read their own phone from `GET /me`.
+
 ## T22: Contract completion (docs only; no application code changed)
 
 Every route registered in the Gin router (102 method+path pairs across `cmd/server/main.go` and `internal/handlers/{health,password_recovery,driver_admin,avatar_uploads,saved_places}.go`) is now documented in [openapi.yaml](../openapi.yaml) with authentication requirements, request/response schemas, error codes, and idempotency behaviour.
@@ -26,14 +32,12 @@ Every route registered in the Gin router (102 method+path pairs across `cmd/serv
 
 ### Missing routes (do NOT exist in the router)
 
-The following routes are referenced by client planning docs or upcoming tasks and are **missing** from the backend router as of T22 (also recorded under `x-missing-routes` in [openapi.yaml](../openapi.yaml)):
+The following routes are referenced by client planning docs or upcoming tasks and are **missing** from the backend router (also recorded under `x-missing-routes` in [openapi.yaml](../openapi.yaml)):
 
 | Missing route | Feature | Status | Current workaround / planned task |
 |---|---|---|---|
-| `GET /ride/{id}` (or `GET /rides/{id}`) | Single ride detail | **missing** | `RideHandler.GetRide` exists in `internal/handlers/ride.go` but is not registered in `cmd/server/main.go`. Clients read ride details from list responses (`GET /rides/my`, `GET /rides/nearby`, `GET /rides/all`, `GET /rides/search`). |
 | `PUT /ride/{id}` (or `PATCH /ride/{id}`) | Ride edit | **missing** | Not implemented; drivers delete (`DELETE /ride/{id}/delete`) and recreate rides. |
 | `POST /ride/{id}/cancel` | Ride cancel | **missing** | Use `DELETE /ride/{id}/delete`. |
-| `GET /ride/{id}/passengers` | Dedicated ride roster | **missing** | Joined passengers are returned in `joined_users` on ride list responses. |
 | `GET /driver/documents` | Driver per-document status | **missing** | `GET /driver/status` returns only the account-wide `status` enum (`not_started`, `submitted`, `needs_review`, `verified`, `rejected`, `expired`). Per-document rows are admin-only (`GET /admin/driver-documents`). |
 | `POST /ride/{id}/location` | Live trip tracking | **missing** | Out of scope (deferred). `GET /ride/{id}/progress` is elapsed-time based. |
 

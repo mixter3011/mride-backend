@@ -10,12 +10,8 @@ info:
 x-missing-routes:
   description: >
     Routes expected by client planning docs or deferred features that are NOT
-    registered in the backend router as of T22.
+    registered in the backend router.
   routes:
-    - route: GET /ride/{id}
-      feature: Single ride detail
-      status: missing
-      notes: RideHandler.GetRide exists in internal/handlers/ride.go but is not registered in cmd/server/main.go.
     - route: PUT /ride/{id}
       feature: Ride edit
       status: missing
@@ -24,10 +20,6 @@ x-missing-routes:
       feature: Ride cancel
       status: missing
       notes: Only DELETE /ride/{id}/delete is registered for cancelling/deleting a ride.
-    - route: GET /ride/{id}/passengers
-      feature: Dedicated ride roster
-      status: missing
-      notes: Joined passengers are returned in joined_users on ride list endpoints (e.g. GET /rides/my).
     - route: GET /driver/documents
       feature: Driver per-document status
       status: missing
@@ -83,6 +75,69 @@ x-ride-chat-authorization:
     Ride chat requires the driver or an active passenger. Completed passengers can access
     archived conversations for completed or expired rides. Live delivery goes to active participants.
 paths:
+  /ride/{id}:
+    $ref: '#/paths/~1rides~1{id}'
+  /ride/{id}/passengers:
+    $ref: '#/paths/~1rides~1{id}~1passengers'
+  /rides/{id}:
+    get:
+      summary: Read one-off ride details
+      description: >
+        Drivers and active passengers receive the roster. Other authenticated users can
+        view a summary of an open upcoming ride. Contact details are shared only between
+        the driver and confirmed passengers while the ride is active, scheduled, or started.
+        A confirmed passenger receives the driver's nullable phone in both driver objects.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+      responses:
+        '200':
+          description: Ride detail or open-ride summary.
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data: {$ref: '#/components/schemas/RideDetail'}
+        '400': {$ref: '#/components/responses/RideDetailInvalidID'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '404': {$ref: '#/components/responses/RideDetailNotFound'}
+        '500': {$ref: '#/components/responses/RideDetailFailed'}
+  /rides/{id}/passengers:
+    get:
+      summary: Read the one-off ride roster
+      description: >
+        Returns the driver followed by the active passengers. Only these users can
+        read the roster. The driver sees each passenger's nullable phone. Passengers
+        see the driver's nullable phone.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+      responses:
+        '200':
+          description: Driver and passenger roster.
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/RideContact'}
+        '400': {$ref: '#/components/responses/RideDetailInvalidID'}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '404': {$ref: '#/components/responses/RideDetailNotFound'}
+        '500': {$ref: '#/components/responses/RideDetailFailed'}
   /ride/{id}/progress:
     get:
       summary: Read progress for a ride you drive or currently participate in
@@ -3344,6 +3399,21 @@ components:
       description: Send 1 when the client can persist a new refresh token. Rotation remains enabled for that session.
       schema: {type: string, enum: ['1']}
   responses:
+    RideDetailInvalidID:
+      description: invalid_ride_id. Ride ID must be a positive integer.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/RequestPolicyError'}
+    RideDetailNotFound:
+      description: ride_not_found. The ride or roster is missing or inaccessible.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/RequestPolicyError'}
+    RideDetailFailed:
+      description: ride_detail_failed. Could not retrieve the ride.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/RequestPolicyError'}
     AccountValidationFailure:
       description: Invalid request fields. The error code is validation_failed.
       content:
@@ -3591,6 +3661,60 @@ components:
         to the refresh endpoint. Rotating sessions issue 15-minute access tokens.
         Existing non-rotating sessions keep the 24-hour access-token lifetime.
   schemas:
+    RideContact:
+      type: object
+      required: [id, full_name, avatar_url, role, joined_at]
+      properties:
+        id: {type: integer}
+        full_name: {type: string}
+        avatar_url: {$ref: '#/components/schemas/AvatarURL'}
+        role: {type: string, enum: [driver, passenger]}
+        joined_at:
+          type: string
+          format: date-time
+          description: The ride creation time for the driver and the join time for each passenger.
+        phone:
+          type: string
+          nullable: true
+          description: Omitted unless this contact is the caller's confirmed co-traveller.
+    RideDetail:
+      type: object
+      required: [ride, driver, available_seats, has_passengers, my_role]
+      properties:
+        ride:
+          type: object
+          required: [id, user_id, car_number, masked_plate, car_model, passenger_count, price, from_location, from_latitude, from_longitude, to_location, to_latitude, to_longitude, pickup, destination, departure_time, status, driver]
+          properties:
+            id: {type: integer}
+            user_id: {type: integer}
+            car_number: {type: string, description: Legacy key holding the masked plate.}
+            masked_plate: {type: string}
+            car_model: {type: string}
+            passenger_count: {type: integer}
+            price: {type: number, nullable: true, description: Price per seat.}
+            from_location: {type: string}
+            from_latitude: {type: number}
+            from_longitude: {type: number}
+            to_location: {type: string}
+            to_latitude: {type: number}
+            to_longitude: {type: number}
+            pickup: {$ref: '#/components/schemas/PlacePoint'}
+            destination: {$ref: '#/components/schemas/PlacePoint'}
+            departure_time: {type: string, format: date-time}
+            status: {type: string}
+            driver: {$ref: '#/components/schemas/RideContact'}
+        driver: {$ref: '#/components/schemas/RideContact'}
+        roster:
+          type: array
+          description: Participant-only roster with the driver first.
+          items: {$ref: '#/components/schemas/RideContact'}
+        joined_users:
+          type: array
+          description: Active passengers for existing client layouts.
+          items: {$ref: '#/components/schemas/RideContact'}
+        available_seats: {type: integer, minimum: 0}
+        has_passengers: {type: boolean}
+        my_role: {type: string, enum: ['', driver, passenger]}
     TypedChatEvent:
       type: object
       required: [type, data]

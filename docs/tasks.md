@@ -65,14 +65,18 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T26 | Backups and monitoring runbook: add `scripts/backup.sh` (pg_dump custom format, timestamped, 14-day retention, size check and `pg_restore --list` validation, non-zero exit on failure), a cron example, a documented restore drill into a scratch container, the offsite-copy step, and an uptime check on `/healthz` | [ ] | T20 | The script is idempotent and verified against a throwaway Postgres (CI or a documented dry run); the restore drill is in `docs/deploy-runbook.md`; no secrets in the script (credentials come from the container environment) |
 | T27 | Privacy policy and data-retention draft (for operator and legal review; not legal advice): inventory every personal data field the API stores (account, phone, locations, saved places, chat messages, notifications, device tokens, avatars, driver documents and encrypted numbers, audit logs), purposes, retention, third-party processors (Resend, Twilio, Firebase, AWS, Google Maps), user rights and the deletion path from T24; write `docs/privacy-policy-draft.md` and `docs/data-inventory.md` | [ ] | T24 | Every table and bucket prefix appears in the inventory with a retention note; the draft is clearly marked as unreviewed |
 | T28 | Store-review demo account (only if the operator approves public store submission): one allowlisted reviewer email with a fixed OTP, enabled only when `REVIEW_ACCOUNT_ENABLED=true`, rate-limited, unable to reach other users' data or create rides in real data, with audit logging and a documented kill switch | [-] | T23 | ON HOLD: security-sensitive; do not start without explicit operator approval. Tests prove the OTP bypass applies to that exact address only and that the account cannot read other users' data |
+| T29 | Ride detail, roster and cancel for one-off rides (the routes T22 lists as missing). `GET /rides/{id}` (follow the naming of sibling routes; if both `/ride/` and `/rides/` prefixes exist, document both): the driver and active passengers receive full detail including the roster (display name, `avatar_url`, role, joined time, and `phone` as below), masked vehicle plate, route fields, price per seat, seats left, status and `my_role`; any other authenticated user receives the open-ride summary without the roster or any phone; inaccessible ids return 404 as in T16b. Phone sharing: the driver sees each passenger's phone and each joined passenger sees the driver's phone; `phone` may be null (optional since T23); never log phone numbers; return phones only to confirmed co-travellers. Also include the driver's `phone` in the structure the Flutter ride detail already reads when the caller has joined. `POST /rides/{id}/cancel` (driver only, honours `Idempotency-Key`): sets the ride to cancelled, releases seats, creates `ride_cancelled` notifications (in-app and push) for passengers, emits `ride_changed`, rejects completed or already cancelled rides. Edit and passenger removal stay out of scope | [~] | T31 | Tests for each role (driver, joined passenger, other user), phone visibility rules, cross-account 404s, cancel idempotency, notifications and event emitted, concurrent join versus cancel; `openapi.yaml`, `x-missing-routes`, `docs/privacy-policy-draft.md` and Client contract changes updated |
+| T29a | Ride detail and roster, with confirmed co-traveller phone sharing | [x] | T31 | Role-scoped summary, detail, roster and legacy ride cards. Tests and client/privacy docs updated |
+| T29b | Cancel a one-off ride with a driver-scoped idempotent endpoint | [ ] | T29a | Cancel and release seats atomically, notify passengers and publish the committed change. Test rollback, retries and concurrent join |
+| T33 | Per-document driver verification status: extend `GET /driver/status` (or add `GET /driver/documents`) to return an entry for each of `dl`, `rc`, `insurance` even when not submitted: `status` (not_submitted, processing, needs_review, approved, rejected, expired), `masked_number` (last 4 only), `expiry_date`, `rejection_reason_code`, `submitted_at`; plus top-level `required` (reflects REQUIRE_DRIVER_VERIFICATION), `verified` and `can_offer_rides`. Never return raw document numbers, DOB or file URLs | [ ] | T29 | Tests for every status and for not-submitted entries; no raw data leaks; contract updated |
 | T30 | Rides by one user are not returned by GET /rides/nearby for another user | [x] | T09 | Reproduce both create paths, verify discovery filters, add request diagnostics, and document rollout and backfill |
 | T31 | Realtime events over the existing `/ws` connection (document in `docs/realtime-events.md`). (1) `ride_changed` `{reason: created\|joined\|left\|cancelled\|updated, ride_id}` broadcast to every connected user except the actor, carrying no personal data (clients refetch); emitted from BOTH create paths and from join, leave and cancel. (2) `notification` `{notification, unread_count}` sent to the recipient's connections whenever a notification row is created. (3) `chat_message` `{chat_kind: ride\|subscription, chat_id, message}` sent to the chat's other participants; accept an optional `client_msg_id` on send and echo it back so the sender can reconcile an optimistic message; also send `unread_counts` updates. (4) Multiple connections per user, per-connection bounded send queue with drop-and-resync on overflow, heartbeat, graceful shutdown (1001). | [x] | T31a–T31d | Integration tests with in-process WebSocket clients for each event and for two users; events fire from both create paths; no event leaks another user's data; `openapi.yaml`/docs describe the schema; load test of 200 idle connections on the 2 GB droplet profile documented |
 | T31a | Support several sockets per user, bounded delivery, overflow resync, heartbeat and graceful shutdown | [x] | — | Multi-device and cross-user integration tests, connection tracking, queue overflow, event schemas, and documented 200-socket profile |
 | T31b | Emit committed `ride_changed` events | [x] | T31a | Cover both create paths, join, leave, cancel and ride updates. Exclude all actor sockets and skip idempotent replays |
 | T31c | Publish recipient-only notification rows and unread counts | [x] | T31a | Cover each producer and preserve the installed-client payload during rollout |
 | T31d | Publish typed ride and subscription chat events, `client_msg_id` acknowledgements and unread updates | [x] | T31a, T31c | Preserve existing chat payloads during rollout and cover cross-chat authorization |
-| T29 | Original task definition missing. The confirmed co-traveller phone amendment is under Operator answers | [!] | T31 | Supply the original scope and acceptance criteria |
 | T32 | Push delivery audit and fixes (Android heads-up banners and iOS foreground). Verify the Firebase init and fail loudly at startup when credentials are missing while `ENV=production`. Token registration upserts per device and platform. Build messages with a `notification` block plus `data` (`type`, `notification_id`, `ride_id`/`chat_id`, deep link). Android: `priority=high`, `channel_id=mride_default`. iOS: `apns-priority=10`, `sound=default`, `thread-id` per ride or chat, `badge` = unread count. Log per-send results (sent, failed, unregistered tokens pruned). Add an operator-only endpoint behind the admin allowlist that sends a test push to the caller's own devices | [ ] | T31 | Tests with a fake FCM client for each payload field and pruning; startup fails in production without credentials; the test endpoint is admin-only; Operator actions list how to verify with a real device |
+| T34 | Operator review tool (no UI): `scripts/driver-review.sh` (or a small Go command) that, using the admin endpoints and the operator's token, lists documents in needs_review, fetches a short-lived signed URL for each image, and approves or rejects with a reason code; documented in `docs/deploy-runbook.md`, including the required env (`DRIVER_ADMIN_ENABLED`, `DRIVER_ADMIN_USER_IDS`, S3 docs bucket, encryption key, OCR sidecar) | [ ] | T33 | Dry-run documented; the script never prints raw numbers or tokens; non-admin tokens are rejected |
 
 ### Completed
 
@@ -129,6 +133,8 @@ Full criteria, curl examples, and rollout notes are in [the completed-task archi
 Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
 
 ## Client contract changes (agent appends as it goes)
+
+- T29a adds ride detail and the roster under both `/rides/{id}` and `/ride/{id}`. The driver and active passengers can see the roster. Other signed-in users see only open upcoming ride summaries. A confirmed passenger can read the driver's nullable `phone` through either driver object. The driver can read passengers' nullable phones. Legacy ride cards keep the same fields with phone values scoped to confirmed co-travellers. The caller's own phone remains on `GET /me`.
 
 - T31d adds per-socket `/ws?events=v2` opt-in for typed ride and subscription chat events and conversation unread counts. Both HTTP send endpoints echo an optional `client_msg_id` only to the sender. Chat mark-read updates conversation counts independently of notifications. Room lists use the same count across all other participants.
 
@@ -382,6 +388,15 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Operator actions
 
+- T29a deploys with the existing API rebuild and backup steps in the [deployment runbook](deploy-runbook.md). No migration is needed. Use separate driver, active-passenger and browser accounts to check the masked plate, roster visibility and phone fields. The browser must receive 404 on the roster.
+
+  ```sh
+  for ride_prefix in rides ride; do
+    curl -fsS -H "Authorization: Bearer ${PASSENGER_TOKEN}" "${API_BASE_URL}/${ride_prefix}/${RIDE_ID}"
+    curl -fsS -H "Authorization: Bearer ${DRIVER_TOKEN}" "${API_BASE_URL}/${ride_prefix}/${RIDE_ID}/passengers"
+  done
+  ```
+
 - T31d deploys with the T31a API rebuild command below. Connect a recipient's WebSocket with `?events=v2` and leave another on the default connection. Verify the typed socket receives `chat_kind`, `chat_id`, the message and its conversation's unread count. The default socket continues to receive the existing ride or subscription frame. Verify the ID is echoed only in the sending request's response.
 
   ```sh
@@ -598,9 +613,14 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 - [T30] The production Flutter request was unavailable. If the smoke test still misses a ride, capture its parameter names and two-decimal coordinates with the request ID.
 
-- [T29] The phone-sharing amendment is recorded under Operator answers, but only the amendment is available in the repository. Supply the original T29 scope and acceptance criteria before implementation. The requested batch stops here before T32.
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-15 — T29a — done
+
+- Added ride detail and roster aliases, scoped phone sharing and masked plates, and removed unauthorized phone values from legacy ride cards. Updated the API contract and privacy draft. Build, vet, the full race suite and the route contract check passed.
+- T29b is next for transactional cancellation and its concurrent join test. T32 and the newly defined T33 and T34 remain open.
+- The operator supplied the original T29 definition. No migration is needed for T29a. Smoke-test steps are under Operator actions.
 
 ### 2026-12-14 — T31d — done
 
