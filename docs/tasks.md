@@ -402,6 +402,8 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Operator actions
 
+- December 15 release: Follow the [release runbook](release-2026-12-15.md) from the running production checkout. Confirm the fresh T26 backup before any startup migration. Confirm the two-device, FCM and participant-only contact smoke tests before accepting the release.
+
 - T34: Before reviewing, deploy migration 000022 through the normal startup after a verified backup and grant the runtime IAM user `s3:GetObject` on the private driver-document prefix. Use the [operator CLI and dry-run commands](deploy-runbook.md#driver-document-review-cli).
 
 - T33 requires no migration. After the normal API rebuild, check the statuses with a test driver account. The verification flag follows the existing `REQUIRE_DRIVER_VERIFICATION` setting.
@@ -664,6 +666,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-15 — Release preparation — verified locally
+
+- Identified the last successful production deploy as `1d4cb9b`. Documented the ordered changes, migrations 000021–000022, environment and mounts, deploy and rollback procedures in [the December 15 runbook](release-2026-12-15.md).
+- Build, vet, full race suite, final OpenAPI drift test, PostgreSQL concurrent join, synthetic Compose checks and the previous → candidate → previous PostgreSQL startup test passed.
+- Next is the operator deployment and live smoke checklist after a verified T26 backup. The standalone client socket schema is [realtime-events.md](realtime-events.md). No deployment or push was performed.
 
 ### 2026-12-15 — T34b — done
 
