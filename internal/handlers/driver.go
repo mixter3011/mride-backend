@@ -24,6 +24,18 @@ func NewDriverStatusHandler(service *services.DriverSvc) gin.HandlerFunc {
 	}
 }
 
+func NewDriverDocumentsHandler(service *services.DriverSvc, required bool, numbers *services.DriverDocumentNumbers) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		status, err := service.Documents(c.Request.Context(), c.GetInt("user_id"), required, numbers)
+		if err != nil {
+			driverDocumentError(c, http.StatusInternalServerError, "driver_status_failed", "Could not retrieve driver documents")
+			return
+		}
+		utils.SuccJSON(c, "Driver documents retrieved successfully", status)
+	}
+}
+
 func NewDriverDocumentUploadHandler(uploads *services.DriverDocumentUploads) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")

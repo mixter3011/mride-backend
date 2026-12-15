@@ -68,7 +68,7 @@ The user adds new tasks at the bottom of the task table. The agent updates statu
 | T29 | Ride detail, roster and cancel for one-off rides (the routes T22 lists as missing). `GET /rides/{id}` (follow the naming of sibling routes; if both `/ride/` and `/rides/` prefixes exist, document both): the driver and active passengers receive full detail including the roster (display name, `avatar_url`, role, joined time, and `phone` as below), masked vehicle plate, route fields, price per seat, seats left, status and `my_role`; any other authenticated user receives the open-ride summary without the roster or any phone; inaccessible ids return 404 as in T16b. Phone sharing: the driver sees each passenger's phone and each joined passenger sees the driver's phone; `phone` may be null (optional since T23); never log phone numbers; return phones only to confirmed co-travellers. Also include the driver's `phone` in the structure the Flutter ride detail already reads when the caller has joined. `POST /rides/{id}/cancel` (driver only, honours `Idempotency-Key`): sets the ride to cancelled, releases seats, creates `ride_cancelled` notifications (in-app and push) for passengers, emits `ride_changed`, rejects completed or already cancelled rides. Edit and passenger removal stay out of scope | [x] | T31 | Tests for each role (driver, joined passenger, other user), phone visibility rules, cross-account 404s, cancel idempotency, notifications and event emitted, concurrent join versus cancel; `openapi.yaml`, `x-missing-routes`, `docs/privacy-policy-draft.md` and Client contract changes updated |
 | T29a | Ride detail and roster, with confirmed co-traveller phone sharing | [x] | T31 | Role-scoped summary, detail, roster and legacy ride cards. Tests and client/privacy docs updated |
 | T29b | Cancel a one-off ride with a driver-scoped idempotent endpoint | [x] | T29a | Cancel and release seats atomically, notify passengers and publish the committed change. Test rollback, retries and concurrent join |
-| T33 | Per-document driver verification status: extend `GET /driver/status` (or add `GET /driver/documents`) to return an entry for each of `dl`, `rc`, `insurance` even when not submitted: `status` (not_submitted, processing, needs_review, approved, rejected, expired), `masked_number` (last 4 only), `expiry_date`, `rejection_reason_code`, `submitted_at`; plus top-level `required` (reflects REQUIRE_DRIVER_VERIFICATION), `verified` and `can_offer_rides`. Never return raw document numbers, DOB or file URLs | [ ] | T29 | Tests for every status and for not-submitted entries; no raw data leaks; contract updated |
+| T33 | Per-document driver verification status: extend `GET /driver/status` (or add `GET /driver/documents`) to return an entry for each of `dl`, `rc`, `insurance` even when not submitted: `status` (not_submitted, processing, needs_review, approved, rejected, expired), `masked_number` (last 4 only), `expiry_date`, `rejection_reason_code`, `submitted_at`; plus top-level `required` (reflects REQUIRE_DRIVER_VERIFICATION), `verified` and `can_offer_rides`. Never return raw document numbers, DOB or file URLs | [x] | T29 | Tests for every status and for not-submitted entries; no raw data leaks; contract updated |
 | T30 | Rides by one user are not returned by GET /rides/nearby for another user | [x] | T09 | Reproduce both create paths, verify discovery filters, add request diagnostics, and document rollout and backfill |
 | T31 | Realtime events over the existing `/ws` connection (document in `docs/realtime-events.md`). (1) `ride_changed` `{reason: created\|joined\|left\|cancelled\|updated, ride_id}` broadcast to every connected user except the actor, carrying no personal data (clients refetch); emitted from BOTH create paths and from join, leave and cancel. (2) `notification` `{notification, unread_count}` sent to the recipient's connections whenever a notification row is created. (3) `chat_message` `{chat_kind: ride\|subscription, chat_id, message}` sent to the chat's other participants; accept an optional `client_msg_id` on send and echo it back so the sender can reconcile an optimistic message; also send `unread_counts` updates. (4) Multiple connections per user, per-connection bounded send queue with drop-and-resync on overflow, heartbeat, graceful shutdown (1001). | [x] | T31a–T31d | Integration tests with in-process WebSocket clients for each event and for two users; events fire from both create paths; no event leaks another user's data; `openapi.yaml`/docs describe the schema; load test of 200 idle connections on the 2 GB droplet profile documented |
 | T31a | Support several sockets per user, bounded delivery, overflow resync, heartbeat and graceful shutdown | [x] | — | Multi-device and cross-user integration tests, connection tracking, queue overflow, event schemas, and documented 200-socket profile |
@@ -135,6 +135,8 @@ Full criteria, curl examples, and rollout notes are in [the completed-task archi
 Live trip tracking · admin UI · paid verification provider · Google login as an auth method · Google Workspace/Google ID-token/Gravatar avatar sources (T08).
 
 ## Client contract changes (agent appends as it goes)
+
+- T33 adds caller-only `GET /driver/documents` with `dl`, `rc` and `insurance` entries and the verification flags. Unavailable values are null. Only the last four characters of a decryptable number can be visible. The existing account-wide status endpoint keeps its response shape.
 
 - T32b `POST /push/register` accepts an optional stable installation `device_id`. For the same account, installation and platform, a replacement token goes active and the old token retires. Clients omitting the new field retain token-based registration. The allowlisted `POST /admin/push/test` queues a diagnostic for the caller's own devices, including while their WebSocket is connected.
 
@@ -396,6 +398,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 ## Operator actions
 
+- T33 requires no migration. After the normal API rebuild, check the statuses with a test driver account. The verification flag follows the existing `REQUIRE_DRIVER_VERIFICATION` setting.
+
+  ```sh
+  curl -fsS -H "Authorization: Bearer ${DRIVER_TOKEN}" "${API_BASE_URL}/driver/documents"
+  ```
+
 - T25 requires the read-only Firebase bind file, group 10001 read access, and a fresh backup before the PostgreSQL restart. Follow the [production container hardening steps](deploy-runbook.md#production-container-hardening) for exact recreate commands and the image check. PostgreSQL publishes only on loopback and Traefik's dashboard port is removed.
 
 - T27 provides the [unreviewed privacy draft](privacy-policy-draft.md) and [data inventory](data-inventory.md). The operator and legal reviewer should confirm the responsible organization, contact, provider settings, remaining retention periods, and policy before publication.
@@ -650,6 +658,12 @@ Live trip tracking · admin UI · paid verification provider · Google login as 
 
 
 ## Handoff notes (newest first; one entry per session)
+
+### 2026-12-15 — T33 — done
+
+- Added caller-only per-document statuses, masked numbers, and offer eligibility using the same approval rules as ride creation. Tests cover processing, review, rejection, expiry, current approval, missing documents and cross-account scope.
+- Next is T34 for the operator review tool.
+- No new migration or environment setting. Without the document encryption key, masked numbers are unavailable.
 
 ### 2026-12-15 — T25 — done
 

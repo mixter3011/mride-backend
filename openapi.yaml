@@ -16,10 +16,6 @@ x-missing-routes:
       feature: Ride edit
       status: missing
       notes: Not implemented; drivers delete and recreate rides instead.
-    - route: GET /driver/documents
-      feature: Driver per-document status
-      status: missing
-      notes: GET /driver/status returns only the account-wide status enum; per-document records are only exposed to admins via GET /admin/driver-documents.
     - route: POST /ride/{id}/location
       feature: Live trip tracking
       status: missing
@@ -1687,6 +1683,41 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RequestPolicyError'
+  /driver/documents:
+    get:
+      summary: Read the caller's driver document statuses
+      description: >
+        Returns the latest licence, registration and insurance status by kind, including
+        kinds without a submission. Verification requires a current approved licence and
+        an approved registration and insurance pair for the same vehicle.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Caller-scoped document and ride-offer status.
+          headers:
+            Cache-Control:
+              schema: {type: string, enum: [no-store]}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, data]
+                properties:
+                  message: {type: string}
+                  data:
+                    type: object
+                    required: [documents, required, verified, can_offer_rides]
+                    properties:
+                      documents:
+                        type: array
+                        minItems: 3
+                        maxItems: 3
+                        items: {$ref: '#/components/schemas/DriverDocumentStatus'}
+                      required: {type: boolean, description: Whether driver verification is required for ride creation.}
+                      verified: {type: boolean}
+                      can_offer_rides: {type: boolean, description: Eligibility under the driver verification gate.}
+        '401': {$ref: '#/components/responses/LegacyAuthFailure'}
+        '500': {description: driver_status_failed}
   /driver/documents/upload-url:
     post:
       summary: Authorize an upload to the private driver-document bucket
@@ -3717,6 +3748,16 @@ components:
         to the refresh endpoint. Rotating sessions issue 15-minute access tokens.
         Existing non-rotating sessions keep the 24-hour access-token lifetime.
   schemas:
+    DriverDocumentStatus:
+      type: object
+      required: [kind, status, masked_number, expiry_date, rejection_reason_code, submitted_at]
+      properties:
+        kind: {type: string, enum: [dl, rc, insurance]}
+        status: {type: string, enum: [not_submitted, processing, needs_review, approved, rejected, expired]}
+        masked_number: {type: string, nullable: true, description: At most the last four characters are visible.}
+        expiry_date: {type: string, format: date, nullable: true}
+        rejection_reason_code: {type: string, nullable: true}
+        submitted_at: {type: string, format: date-time, nullable: true}
     RideContact:
       type: object
       required: [id, full_name, avatar_url, role, joined_at]

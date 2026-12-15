@@ -83,6 +83,7 @@ func main() {
 	var driverDocumentUploads *services.DriverDocumentUploads
 	var driverSubmissions *services.DriverSubmissions
 	var driverReviews *services.DriverReviews
+	var driverNumbers *services.DriverDocumentNumbers
 	if documentStorage != nil {
 		driverDocumentUploads = services.NewDriverDocumentUploads(database, documentStorage)
 		if cfg.DriverDocKey != "" {
@@ -90,6 +91,7 @@ func main() {
 			if err != nil {
 				log.Fatal(err)
 			}
+			driverNumbers = numbers
 			driverSubmissions = services.NewDriverSubmissions(database, documentStorage, numbers)
 			if cfg.DriverOCREndpoint != "" {
 				provider, err := verification.NewOCRProvider(cfg.DriverOCREndpoint)
@@ -160,7 +162,8 @@ func main() {
 	}
 
 	rideSvc := services.NewRideSvc(database, notificationSvc, webSocketSvc)
-	rideSvc.SetDriverVerificationRequired(strings.EqualFold(strings.TrimSpace(os.Getenv("REQUIRE_DRIVER_VERIFICATION")), "true"))
+	requireDriverVerification := strings.EqualFold(strings.TrimSpace(os.Getenv("REQUIRE_DRIVER_VERIFICATION")), "true")
+	rideSvc.SetDriverVerificationRequired(requireDriverVerification)
 
 	subscriptionSvc := services.NewSubscriptionSvc(database, notificationSvc)
 	fmt.Println("Subscription service created")
@@ -245,6 +248,7 @@ func main() {
 	handlers.RegisterSavedPlaces(protected, services.NewSavedPlacesSvc(database))
 	protected.GET("/places/campus", handlers.NewCampusHandler(campus))
 	protected.GET("/places/recent", handlers.NewRecentPlacesHandler(rideSvc))
+	protected.GET("/driver/documents", handlers.NewDriverDocumentsHandler(services.NewDriverSvc(database), requireDriverVerification, driverNumbers))
 	documents := protected.Group("/driver/documents", middleware.DriverDocumentRateLimitMiddleware())
 	documents.POST("/upload-url", handlers.NewDriverDocumentUploadHandler(driverDocumentUploads))
 	documents.POST("/submit", handlers.NewDriverSubmissionHandler(driverSubmissions))

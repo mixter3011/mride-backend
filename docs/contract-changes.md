@@ -7,6 +7,10 @@ This document summarizes the backend API contract for the Flutter client, tracks
 - Staging curl examples: [api-examples.md](api-examples.md)
 - Drift test: [openapi_test.go](../internal/contract/openapi_test.go) (`TestOpenAPIMatchesRouterRoutes` compares every route registered in `cmd/server/main.go` and its handler helpers against `openapi.yaml` and fails on drift).
 
+## T33 driver document status
+
+`GET /driver/documents` gives the signed-in account one status per document kind, a masked number when available, an expiry date, a rejection code, submission time and ride-offer eligibility. The original account-wide `GET /driver/status` response remains available.
+
 ## T29 ride detail, roster and cancellation
 
 `GET /rides/{id}` and `GET /ride/{id}` return a summary for signed-in users browsing an open upcoming ride and full detail for confirmed participants. Both prefixes also support `GET /{prefix}/{id}/passengers` for the driver and active passengers. Inaccessible rides and rosters return 404. The detail uses a masked plate and keeps the driver in both `data.driver` and `data.ride.driver`.
@@ -39,7 +43,6 @@ The following routes are referenced by client planning docs or upcoming tasks an
 | Missing route | Feature | Status | Current workaround / planned task |
 |---|---|---|---|
 | `PUT /ride/{id}` (or `PATCH /ride/{id}`) | Ride edit | **missing** | Not implemented; drivers delete (`DELETE /ride/{id}/delete`) and recreate rides. |
-| `GET /driver/documents` | Driver per-document status | **missing** | `GET /driver/status` returns only the account-wide `status` enum (`not_started`, `submitted`, `needs_review`, `verified`, `rejected`, `expired`). Per-document rows are admin-only (`GET /admin/driver-documents`). |
 | `POST /ride/{id}/location` | Live trip tracking | **missing** | Out of scope (deferred). `GET /ride/{id}/progress` is elapsed-time based. |
 
 > Note: `AuthHandler.UpdatePhone` and `AuthHandler.VerifyPhone` also exist in `internal/handlers/auth.go` but are intentionally unregistered; clients must use the OTP-backed flows (`POST /update/phone/request-update` + `POST /update/phone/confirm-update` and `POST /auth/send-otp` + `POST /auth/verify-otp`).
