@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"time"
 )
 
@@ -85,6 +86,70 @@ type RideResp struct {
 	HeadingDeg        *float64 `json:"heading_deg,omitempty"`
 	DistanceM         *int     `json:"distance_m,omitempty"`
 	IsLive            *bool    `json:"is_live,omitempty"`
+}
+
+func (r Ride) SharesContactDetails() bool {
+	return r.Status == "active" || r.Status == "scheduled" || r.Status == "started"
+}
+
+// MarshalJSON keeps legacy phone keys nullable and only fills them for co-travellers.
+func (r RideResp) MarshalJSON() ([]byte, error) {
+	type rideResponse RideResp
+	if r.MyRole != "passenger" || !r.Ride.SharesContactDetails() {
+		r.User.Phone = nil
+		r.Ride.User.Phone = nil
+		r.User.PhoneVerified = false
+		r.Ride.User.PhoneVerified = false
+	}
+	if r.MyRole != "driver" || !r.Ride.SharesContactDetails() {
+		r.JoinedUsers = append([]User(nil), r.JoinedUsers...)
+		for i := range r.JoinedUsers {
+			r.JoinedUsers[i].Phone = nil
+			r.JoinedUsers[i].PhoneVerified = false
+		}
+	}
+	return json.Marshal(rideResponse(r))
+}
+
+type RideContact struct {
+	ID        uint      `json:"id"`
+	FullName  string    `json:"full_name"`
+	AvatarURL *string   `json:"avatar_url"`
+	Role      string    `json:"role"`
+	JoinedAt  time.Time `json:"joined_at"`
+	// The outer pointer controls visibility and the inner pointer preserves a stored NULL.
+	Phone **string `json:"phone,omitempty"`
+}
+
+type RideDetailSummary struct {
+	ID             uint        `json:"id"`
+	UserID         uint        `json:"user_id"`
+	CarNumber      string      `json:"car_number"`
+	MaskedPlate    string      `json:"masked_plate"`
+	CarModel       string      `json:"car_model"`
+	PassengerCount int         `json:"passenger_count"`
+	Price          *float64    `json:"price"`
+	FromLocation   string      `json:"from_location"`
+	FromLatitude   float64     `json:"from_latitude"`
+	FromLongitude  float64     `json:"from_longitude"`
+	ToLocation     string      `json:"to_location"`
+	ToLatitude     float64     `json:"to_latitude"`
+	ToLongitude    float64     `json:"to_longitude"`
+	Pickup         PlacePoint  `json:"pickup"`
+	Destination    PlacePoint  `json:"destination"`
+	DepartureTime  time.Time   `json:"departure_time"`
+	Status         string      `json:"status"`
+	Driver         RideContact `json:"driver"`
+}
+
+type RideDetail struct {
+	Ride           RideDetailSummary `json:"ride"`
+	Driver         RideContact       `json:"driver"`
+	Roster         []RideContact     `json:"roster,omitempty"`
+	JoinedUsers    []RideContact     `json:"joined_users,omitempty"`
+	AvailableSeats int               `json:"available_seats"`
+	HasPassengers  bool              `json:"has_passengers"`
+	MyRole         string            `json:"my_role"`
 }
 type JoinedRidesResp struct {
 	CreatedRides []RideResp `json:"created_rides"`

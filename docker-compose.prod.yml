@@ -1,25 +1,23 @@
-version: '3.8'
-
 services:
   postgres:
     image: postgres:15
     container_name: mride-postgres-prod
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${DB_NAME}
-      POSTGRES_USER: ${DB_USER}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME:?Set DB_NAME for production}
+      POSTGRES_USER: ${DB_USER:?Set DB_USER for production}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD for production}
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./backups:/backups
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     deploy:
       resources:
         limits:
           memory: 512M
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 30s
       timeout: 10s
       retries: 3
@@ -32,19 +30,26 @@ services:
     restart: unless-stopped
     env_file: .env
     volumes:
-      - ./firebase-mridefront.json:/run/secrets/firebase.json:ro
+      - type: bind
+        source: ./firebase-mridefront.json
+        target: /run/secrets/firebase.json
+        read_only: true
+        bind:
+          create_host_path: false
     environment:
       - PORT=8080
       - GIN_MODE=release
+      - ENV=production
       - TRUSTED_PROXY_IPS=${TRUSTED_PROXY_IPS:-}
       - DB_URL=${DB_URL:-postgresql://${DB_USER}:${DB_PASSWORD}@postgres:5432/${DB_NAME}?sslmode=disable}
-      - JWT_SECRET=${JWT_SECRET}
-      - TWILIO_SID=${TWILIO_SID}
-      - TWILIO_TOKEN=${TWILIO_TOKEN}
-      - TWILIO_PHONE=${TWILIO_PHONE}
-      - FIREBASE_CREDENTIALS=${FIREBASE_CREDENTIALS}
-      - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID}
-      - RESEND_API_KEY=${RESEND_API_KEY}
+      - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET for production}
+      - TWILIO_SID=${TWILIO_SID:-}
+      - TWILIO_TOKEN=${TWILIO_TOKEN:-}
+      - TWILIO_PHONE=${TWILIO_PHONE:-}
+      - FIREBASE_CREDENTIALS=
+      - FIREBASE_CREDENTIALS_FILE=/run/secrets/firebase.json
+      - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID:-}
+      - RESEND_API_KEY=${RESEND_API_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy

@@ -30,7 +30,7 @@ func notificationListItem(notification models.Notification) models.NotificationL
 
 	metadata := models.NotificationMetadata{ActorID: data.UserID, ActorName: data.UserName, Action: data.ActionType}
 	switch notification.Type {
-	case models.NotificationTypeRideJoin, models.NotificationTypeRideLeave, models.NotificationTypeRideDelete,
+	case models.NotificationTypeRideJoin, models.NotificationTypeRideLeave, models.NotificationTypeRideDelete, models.NotificationTypeRideCancelled,
 		models.NotificationTypeRideStarted, models.NotificationTypeRideCompleted:
 		metadata.RideID = data.RideID
 		item.DeepLink = fmt.Sprintf("/rides/%d", data.RideID)

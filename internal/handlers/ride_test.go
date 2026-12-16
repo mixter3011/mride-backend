@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -18,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestNearbyRidesIncludesCallerRides(t *testing.T) {
@@ -171,12 +174,13 @@ func (m *MockRideService) GetAllUserRides(userID uint) ([]models.RideResp, error
 	return args.Get(0).([]models.RideResp), args.Error(1)
 }
 
-func (m *MockRideService) GetRideByID(rideID uint) (*models.RideResp, error) {
-	args := m.Called(rideID)
-	if args.Get(0) == nil {
-		return nil, args.Error(1)
-	}
-	return args.Get(0).(*models.RideResp), args.Error(1)
+func (m *MockRideService) GetRideDetail(_ context.Context, userID, rideID uint) (models.RideDetail, error) {
+	args := m.Called(userID, rideID)
+	return args.Get(0).(models.RideDetail), args.Error(1)
+}
+
+func (m *MockRideService) CancelRide(_ context.Context, userID, rideID uint) error {
+	return m.Called(userID, rideID).Error(0)
 }
 
 func (m *MockRideService) SearchRides(from, to string, locationReq *models.SearchByLocationReq) ([]models.RideResp, error) {
@@ -401,11 +405,12 @@ func TestRideHandler_GetRide(t *testing.T) {
 	mockSvc := new(MockRideService)
 	handler := NewRideHandler(mockSvc)
 	router := setupRouter(handler)
+	router.Use(setAuthContext)
 	router.GET("/rides/:id", handler.GetRide)
 
 	t.Run("Success", func(t *testing.T) {
-		mockResp := &models.RideResp{}
-		mockSvc.On("GetRideByID", uint(1)).Return(mockResp, nil)
+		mockResp := models.RideDetail{}
+		mockSvc.On("GetRideDetail", uint(123), uint(1)).Return(mockResp, nil)
 
 		req, _ := http.NewRequest("GET", "/rides/1", nil)
 		w := httptest.NewRecorder()
@@ -415,7 +420,7 @@ func TestRideHandler_GetRide(t *testing.T) {
 	})
 
 	t.Run("NotFound", func(t *testing.T) {
-		mockSvc.On("GetRideByID", uint(2)).Return((*models.RideResp)(nil), errors.New("not found"))
+		mockSvc.On("GetRideDetail", uint(123), uint(2)).Return(models.RideDetail{}, gorm.ErrRecordNotFound)
 
 		req, _ := http.NewRequest("GET", "/rides/2", nil)
 		w := httptest.NewRecorder()
@@ -672,4 +677,141 @@ func TestRideHandler_GetAllRides(t *testing.T) {
 		}
 		assert.Empty(t, resp.Data.([]interface{}))
 	})
+}
+
+func TestRideDetailsPrivacy(t *testing.T) {
+	db := testutils.SetupTestDB(t, &models.User{}, &models.Ride{}, &models.RidePassenger{})
+	require.NoError(t, db.Table("users").AutoMigrate(&models.UserProfile{}))
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	avatars, err := services.NewAvatarURLs("https://cdn.example.test/photos")
+	require.NoError(t, err)
+	require.NoError(t, avatars.RegisterUserQueries(db))
+	jwt := services.NewJWTSvc("fixture-signing-key", db)
+	account := func(name string, phone *string) (uint, string) {
+		t.Helper()
+		user := models.User{Email: name + "@example.test", FullName: name, Phone: phone}
+		require.NoError(t, db.Create(&user).Error)
+		token, err := jwt.GenToken(int(user.ID), user.Email)
+		require.NoError(t, err)
+		return user.ID, token
+	}
+	driverPhone, memberPhone := "+12025550101", "+12025550102"
+	driver, driverToken := account("driver", &driverPhone)
+	member, memberToken := account("member", &memberPhone)
+	noPhone, noPhoneToken := account("no-phone", nil)
+	left, leftToken := account("left", nil)
+	_, outsiderToken := account("outsider", nil)
+	avatarKey := fmt.Sprintf("avatars/%d/123.webp", driver)
+	require.NoError(t, db.Table("users").Where("id = ?", driver).
+		Updates(map[string]any{"avatar_key": avatarKey, "avatar_source": "upload"}).Error)
+	ride := models.Ride{
+		UserID: driver, Status: "active", PassengerCount: 3, CarNumber: "HR51AB1234", CarModel: "Fixture",
+		DepartureTime: time.Now().Add(time.Hour), FromLocation: "Campus", ToLocation: "Station",
+		FromLatitude: 28.1, ToLatitude: 29.3, FromLongitude: 77.2, ToLongitude: 78.4, Price: testutils.Float64Ptr(20),
+	}
+	require.NoError(t, db.Create(&ride).Error)
+	for _, passenger := range []models.RidePassenger{
+		{RideID: ride.ID, PassengerID: member, Status: "active"},
+		{RideID: ride.ID, PassengerID: noPhone, Status: "active"},
+		{RideID: ride.ID, PassengerID: left, Status: "left"},
+	} {
+		require.NoError(t, db.Create(&passenger).Error)
+	}
+	handler := NewRideHandler(services.NewRideSvc(db, nil, nil))
+	router := gin.New()
+	routes := router.Group("/", middleware.AuthMiddleware(jwt))
+	routes.GET("/rides/:id", handler.GetRide)
+	routes.GET("/ride/:id", handler.GetRide)
+	routes.GET("/rides/:id/passengers", handler.GetRideRoster)
+	routes.GET("/ride/:id/passengers", handler.GetRideRoster)
+	routes.GET("/rides/all", handler.GetAllRides)
+	routes.GET("/rides/my", handler.GetMyRides)
+
+	get := func(route, token string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, route, nil)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		require.Equal(t, status, res.Code, res.Body.String())
+		return res
+	}
+
+	detail := func(route, token string) map[string]any {
+		t.Helper()
+		res := get(route, token, http.StatusOK)
+		require.Equal(t, "no-store", res.Header().Get("Cache-Control"))
+		var envelope struct{ Data map[string]any }
+		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &envelope))
+		return envelope.Data
+	}
+	for _, prefix := range []string{"/ride/", "/rides/"} {
+		route := fmt.Sprintf("%s%d", prefix, ride.ID)
+		t.Run(prefix, func(t *testing.T) {
+			for _, token := range []string{outsiderToken, leftToken} {
+				public := detail(route, token)
+				require.Equal(t, "", public["my_role"])
+				require.Equal(t, float64(1), public["available_seats"])
+				require.NotContains(t, public, "roster")
+				require.NotContains(t, public, "joined_users")
+				driverRow := public["driver"].(map[string]any)
+				require.NotContains(t, driverRow, "phone")
+				require.NotContains(t, driverRow, "email")
+				publicRide := public["ride"].(map[string]any)
+				require.Equal(t, "****1234", publicRide["car_number"])
+				require.Equal(t, float64(20), publicRide["price"])
+				require.Equal(t, "Campus", publicRide["pickup"].(map[string]any)["address"])
+				require.NotContains(t, publicRide["driver"].(map[string]any), "phone")
+				get(route+"/passengers", token, http.StatusNotFound)
+			}
+			driverDetail := detail(route, driverToken)
+			require.Equal(t, "driver", driverDetail["my_role"])
+			driverRoster := driverDetail["roster"].([]any)
+			require.Len(t, driverRoster, 3)
+			require.NotContains(t, driverRoster[0].(map[string]any), "phone")
+			require.Equal(t, memberPhone, driverRoster[1].(map[string]any)["phone"])
+			require.Contains(t, driverRoster[2].(map[string]any), "phone")
+			require.Nil(t, driverRoster[2].(map[string]any)["phone"])
+			_, err := time.Parse(time.RFC3339, driverRoster[1].(map[string]any)["joined_at"].(string))
+			require.NoError(t, err)
+
+			for _, token := range []string{memberToken, noPhoneToken} {
+				memberDetail := detail(route, token)
+				require.Equal(t, "passenger", memberDetail["my_role"])
+				publicDriver := memberDetail["driver"].(map[string]any)
+				require.Equal(t, driverPhone, publicDriver["phone"])
+				require.Equal(t, "https://cdn.example.test/photos/"+avatarKey, publicDriver["avatar_url"])
+				require.Equal(t, driverPhone, memberDetail["ride"].(map[string]any)["driver"].(map[string]any)["phone"])
+				memberRoster := memberDetail["roster"].([]any)
+				require.Len(t, memberRoster, 3)
+				require.Equal(t, driverPhone, memberRoster[0].(map[string]any)["phone"])
+				require.NotContains(t, memberRoster[1].(map[string]any), "phone")
+				require.NotContains(t, memberRoster[2].(map[string]any), "phone")
+				roster := get(route+"/passengers", token, http.StatusOK)
+				require.Contains(t, roster.Body.String(), driverPhone)
+				require.NotContains(t, roster.Body.String(), memberPhone)
+			}
+		})
+	}
+
+	public := get("/rides/all", outsiderToken, http.StatusOK)
+	require.NotContains(t, public.Body.String(), driverPhone)
+	require.NotContains(t, public.Body.String(), memberPhone)
+	memberCards := get("/rides/my", memberToken, http.StatusOK)
+	require.Contains(t, memberCards.Body.String(), driverPhone)
+	require.NotContains(t, memberCards.Body.String(), memberPhone)
+
+	route := fmt.Sprintf("/rides/%d", ride.ID)
+	get(route, "", http.StatusUnauthorized)
+	get("/rides/0", memberToken, http.StatusBadRequest)
+	require.NoError(t, db.Model(&ride).Update("status", "completed").Error)
+	inaccessible := get(route, outsiderToken, http.StatusNotFound)
+	missing := get("/rides/999999", outsiderToken, http.StatusNotFound)
+	require.JSONEq(t, missing.Body.String(), inaccessible.Body.String())
+	require.NotContains(t, detail(route, driverToken)["roster"].([]any)[1].(map[string]any), "phone")
 }

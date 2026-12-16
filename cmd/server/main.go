@@ -30,6 +30,10 @@ func main() {
 	if err := cfg.ValidateJWTSecret(); err != nil {
 		log.Fatal(err)
 	}
+	requireFirebase := strings.EqualFold(strings.TrimSpace(cfg.Environment), "production")
+	if requireFirebase && strings.TrimSpace(cfg.FirebaseCredentials) == "" {
+		log.Fatal("Firebase credentials are required in production. Set FIREBASE_CREDENTIALS_FILE or FIREBASE_CREDENTIALS.")
+	}
 	reverifyPeriod, err := cfg.ReverificationPeriod()
 	if err != nil {
 		log.Fatal(err)
@@ -79,6 +83,7 @@ func main() {
 	var driverDocumentUploads *services.DriverDocumentUploads
 	var driverSubmissions *services.DriverSubmissions
 	var driverReviews *services.DriverReviews
+	var driverNumbers *services.DriverDocumentNumbers
 	if documentStorage != nil {
 		driverDocumentUploads = services.NewDriverDocumentUploads(database, documentStorage)
 		if cfg.DriverDocKey != "" {
@@ -86,6 +91,7 @@ func main() {
 			if err != nil {
 				log.Fatal(err)
 			}
+			driverNumbers = numbers
 			driverSubmissions = services.NewDriverSubmissions(database, documentStorage, numbers)
 			if cfg.DriverOCREndpoint != "" {
 				provider, err := verification.NewOCRProvider(cfg.DriverOCREndpoint)
@@ -134,6 +140,9 @@ func main() {
 		notificationSvc,
 	)
 	if err != nil {
+		if requireFirebase {
+			log.Fatal("Firebase initialization failed in production: ", err)
+		}
 		log.Printf("Warning: Failed to initialize push notification service: %v", err)
 		log.Println("Push notifications will be disabled")
 	} else {
@@ -153,7 +162,8 @@ func main() {
 	}
 
 	rideSvc := services.NewRideSvc(database, notificationSvc, webSocketSvc)
-	rideSvc.SetDriverVerificationRequired(strings.EqualFold(strings.TrimSpace(os.Getenv("REQUIRE_DRIVER_VERIFICATION")), "true"))
+	requireDriverVerification := strings.EqualFold(strings.TrimSpace(os.Getenv("REQUIRE_DRIVER_VERIFICATION")), "true")
+	rideSvc.SetDriverVerificationRequired(requireDriverVerification)
 
 	subscriptionSvc := services.NewSubscriptionSvc(database, notificationSvc)
 	fmt.Println("Subscription service created")
@@ -227,8 +237,10 @@ func main() {
 	recentEmail := middleware.RequireRecentEmailVerification(authSvc, reverifyPeriod)
 	requireAvatar := handlers.RequireAvatar(authSvc, cfg.AvatarRequired)
 	protected := r.Group("/", middleware.AuthMiddleware(jwtSvc), accountHandler.RequireActive, recentEmail)
-	if err := handlers.RegisterDriverAdmin(protected, services.NewDriverAdmin(database, avatarPublisher),
-		strings.EqualFold(strings.TrimSpace(os.Getenv("DRIVER_ADMIN_ENABLED")), "true"), os.Getenv("DRIVER_ADMIN_USER_IDS")); err != nil {
+	driverAdminEnabled := strings.EqualFold(strings.TrimSpace(os.Getenv("DRIVER_ADMIN_ENABLED")), "true")
+	driverAdminIDs := os.Getenv("DRIVER_ADMIN_USER_IDS")
+	if err := handlers.RegisterDriverAdmin(protected, services.NewDriverAdmin(database, avatarPublisher, documentStorage),
+		driverAdminEnabled, driverAdminIDs); err != nil {
 		log.Fatal(err)
 	}
 
@@ -236,6 +248,7 @@ func main() {
 	handlers.RegisterSavedPlaces(protected, services.NewSavedPlacesSvc(database))
 	protected.GET("/places/campus", handlers.NewCampusHandler(campus))
 	protected.GET("/places/recent", handlers.NewRecentPlacesHandler(rideSvc))
+	protected.GET("/driver/documents", handlers.NewDriverDocumentsHandler(services.NewDriverSvc(database), requireDriverVerification, driverNumbers))
 	documents := protected.Group("/driver/documents", middleware.DriverDocumentRateLimitMiddleware())
 	documents.POST("/upload-url", handlers.NewDriverDocumentUploadHandler(driverDocumentUploads))
 	documents.POST("/submit", handlers.NewDriverSubmissionHandler(driverSubmissions))
@@ -265,6 +278,12 @@ func main() {
 		protected.GET("/rides/my", rideHandler.GetMyRides)
 		protected.GET("/rides/history", handlers.NewRideHistoryHandler(rideSvc))
 		protected.GET("/rides/:id/driver-verification", handlers.NewRideDriverVerificationHandler(rideSvc))
+		protected.GET("/rides/:id", rideHandler.GetRide)
+		protected.GET("/ride/:id", rideHandler.GetRide)
+		protected.GET("/rides/:id/passengers", rideHandler.GetRideRoster)
+		protected.GET("/ride/:id/passengers", rideHandler.GetRideRoster)
+		protected.POST("/rides/:id/cancel", rideHandler.CancelRide)
+		protected.POST("/ride/:id/cancel", rideHandler.CancelRide)
 		protected.POST("/ride/:id/join", requireAvatar, rideHandler.JoinRide)
 		protected.DELETE("/ride/:id/delete", rideHandler.DeleteRide)
 		protected.DELETE("/ride/:id/leave", rideHandler.LeaveRide)
@@ -320,6 +339,13 @@ func main() {
 			protected.PUT("/push/preferences", pushNotificationHandler.UpdateNotificationPreferences)
 			protected.POST("/push/test", pushNotificationHandler.TestPushNotification)
 			protected.GET("/push/stats", pushNotificationHandler.GetPushNotificationStats)
+			if driverAdminEnabled {
+				guard, err := handlers.NewDriverAdminGuard(driverAdminIDs)
+				if err != nil {
+					log.Fatal(err)
+				}
+				protected.POST("/admin/push/test", guard, pushNotificationHandler.AdminTestPush)
+			}
 		}
 
 		protected.GET("/users/online", webSocketHandler.GetOnlineUsers)

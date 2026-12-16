@@ -9,11 +9,13 @@ import (
 	"mride-backend/internal/services"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
 type MockPushNotificationSvc struct {
@@ -27,6 +29,15 @@ func (m *MockPushNotificationSvc) RegisterDeviceToken(userID uint, token, platfo
 
 func (m *MockPushNotificationSvc) RegisterDeviceTokenForSession(_ context.Context, userID uint, _ string, token, platform string) error {
 	return m.RegisterDeviceToken(userID, token, platform)
+}
+
+func (m *MockPushNotificationSvc) RegisterDeviceTokenForInstallation(_ context.Context, userID uint, sessionID, token, platform, deviceID string) error {
+	return m.Called(userID, sessionID, token, platform, deviceID).Error(0)
+}
+
+func (m *MockPushNotificationSvc) SendOperatorTestPush(userID uint) (int, error) {
+	args := m.Called(userID)
+	return args.Int(0), args.Error(1)
 }
 
 func (m *MockPushNotificationSvc) UnregisterDeviceToken(userID uint, token string) error {
@@ -539,4 +550,34 @@ func BenchmarkPushRegisterDeviceTokenHandler(b *testing.B) {
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 	}
+}
+
+func TestOperatorPushGuard(t *testing.T) {
+	mockSvc := new(MockPushNotificationSvc)
+	h := NewPushNotificationHandler(mockSvc)
+	guard, err := NewDriverAdminGuard("7, 9")
+	require.NoError(t, err)
+	router := gin.New()
+	router.POST("/admin/push/test", func(c *gin.Context) {
+		if c.GetHeader("X-Fixture-Actor") == "allowed" {
+			c.Set("user_id", 7)
+		} else {
+			c.Set("user_id", 8)
+		}
+	}, guard, h.AdminTestPush)
+	request := func(actor string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/admin/push/test", strings.NewReader(`{"user_id":999}`))
+		req.Header.Set("X-Fixture-Actor", actor)
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, req)
+		return resp
+	}
+	denied := request("denied")
+	require.Equal(t, http.StatusForbidden, denied.Code)
+	mockSvc.AssertNotCalled(t, "SendOperatorTestPush", mock.Anything)
+	mockSvc.On("SendOperatorTestPush", uint(7)).Return(2, nil).Once()
+	allowed := request("allowed")
+	require.Equal(t, http.StatusAccepted, allowed.Code)
+	require.Contains(t, allowed.Body.String(), `"queued_devices":2`)
+	mockSvc.AssertExpectations(t)
 }

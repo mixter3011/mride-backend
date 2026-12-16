@@ -7,6 +7,36 @@ This document summarizes the backend API contract for the Flutter client, tracks
 - Staging curl examples: [api-examples.md](api-examples.md)
 - Drift test: [openapi_test.go](../internal/contract/openapi_test.go) (`TestOpenAPIMatchesRouterRoutes` compares every route registered in `cmd/server/main.go` and its handler helpers against `openapi.yaml` and fails on drift).
 
+## T34 operator driver review
+
+The Flutter app uses the caller-only status route below. Operator routes require bearer auth, `DRIVER_ADMIN_ENABLED=true` and a caller listed in `DRIVER_ADMIN_USER_IDS`. They are absent when disabled and return 403 to authenticated accounts outside the allowlist.
+
+- `GET /admin/driver-documents?status=needs_review&before=<id>` lists up to 50 current documents with an OCR result and no decision, newest ID first. Omit the cursor on the first page. Omit the status filter only for the legacy unfiltered admin list.
+- `GET /admin/driver-documents/{id}/image` returns `data.url` and UTC `data.expires_at`. The private URL lasts two minutes and carries `Cache-Control: no-store` on the API response. Treat the URL as a credential.
+- `POST /admin/driver-documents/{id}/approve` and `/reject` return 204. Approval accepts `verified` and optional `expires_on` (YYYY-MM-DD). Rejection accepts `unreadable`, `expired`, `mismatch`, `duplicate`, `invalid_document`, or `other`. Older admin requests can omit `reason_code`. Saved rejection reasons appear in the owning driver's status. [Operator CLI](deploy-runbook.md#driver-document-review-cli)
+
+## T32 push registration and delivery
+
+`POST /push/register` accepts `token`, `platform` (`android`, `ios` or `web`) and optional `device_id`. Persist a random ID per app installation and pass it on initial registration and FCM token rotation. Use 1–128 ASCII letters, digits, dots, underscores, colons or hyphens. The server rotates the active token within the same account, platform and installation. Missing or empty installation IDs keep legacy token-based registration. `POST /push/unregister` accepts the token.
+
+FCM sends a `notification` block with `title` and `body`. The `data` strings always include `type`, `notification_id` and `deep_link`. Ride and recurring events include `ride_id` or `subscription_id` when available. Chat events also set `chat_id` to the ride or subscription ID. Use the server's `deep_link` for routing. Android uses high priority and channel `mride_default`. iOS uses alert delivery, APNs priority 10, default sound, a thread ID for grouping and the recipient unread count for the badge when available. `POST /admin/push/test` returns 202 with `data.queued_devices` for the allowlisted caller's active devices. A diagnostic is not persisted, so its `notification_id` is `"0"` and its path is `/notifications`.
+
+## T31 typed realtime events
+
+Use the existing authenticated WebSocket with `?events=v2` to opt in to unified chat events. `ride_changed` carries only `reason` and `ride_id`; refresh nearby and own rides after receiving it. Notifications, chat messages, and unread counts are scoped to their recipients. Chat sends may supply `client_msg_id` for HTTP response reconciliation. The event stream has no replay. [Standalone Flutter realtime contract](realtime-events.md)
+
+## T33 driver document status
+
+`GET /driver/documents` returns exactly three caller-scoped `data.documents` entries (`dl`, `rc`, `insurance`). Status is one of `not_submitted`, `processing`, `needs_review`, `approved`, `rejected`, or `expired`. The nullable fields are `masked_number` (last four visible), `expiry_date`, `rejection_reason_code` (legacy rejection: `manual_rejection`), and `submitted_at`. Top-level data includes `required`, `verified`, and `can_offer_rides`. The original account-wide `GET /driver/status` remains available.
+
+## T29 ride detail, roster and cancellation
+
+`GET /rides/{id}` and `GET /ride/{id}` return a summary for signed-in users browsing an open upcoming ride and full detail for confirmed participants. Both prefixes also support `GET /{prefix}/{id}/passengers` for the driver and active passengers. Inaccessible rides and rosters return 404. The detail uses a masked plate and keeps the driver in both `data.driver` and `data.ride.driver`.
+
+On a shared ride, a confirmed passenger can read the driver's nullable `phone`. The driver can read only the confirmed passengers' nullable phones. On legacy ride cards, phone keys remain nullable and only co-travellers get values. Passengers never see another passenger's phone, and browsers see no phone or roster. Contacts' phone keys are omitted when unauthorized in detail and roster. The caller can read their own phone from `GET /me`.
+
+`POST /rides/{id}/cancel` and its singular alias let the driver cancel a one-off ride while retaining history. Active passengers receive `ride_cancelled` notifications. The existing notification preferences and online delivery policy apply. Send a unique `Idempotency-Key` for retryable cancellation. The legacy delete route is unchanged.
+
 ## T22: Contract completion (docs only; no application code changed)
 
 Every route registered in the Gin router (102 method+path pairs across `cmd/server/main.go` and `internal/handlers/{health,password_recovery,driver_admin,avatar_uploads,saved_places}.go`) is now documented in [openapi.yaml](../openapi.yaml) with authentication requirements, request/response schemas, error codes, and idempotency behaviour.
@@ -26,15 +56,11 @@ Every route registered in the Gin router (102 method+path pairs across `cmd/serv
 
 ### Missing routes (do NOT exist in the router)
 
-The following routes are referenced by client planning docs or upcoming tasks and are **missing** from the backend router as of T22 (also recorded under `x-missing-routes` in [openapi.yaml](../openapi.yaml)):
+The following routes are referenced by client planning docs or upcoming tasks and are **missing** from the backend router (also recorded under `x-missing-routes` in [openapi.yaml](../openapi.yaml)):
 
 | Missing route | Feature | Status | Current workaround / planned task |
 |---|---|---|---|
-| `GET /ride/{id}` (or `GET /rides/{id}`) | Single ride detail | **missing** | `RideHandler.GetRide` exists in `internal/handlers/ride.go` but is not registered in `cmd/server/main.go`. Clients read ride details from list responses (`GET /rides/my`, `GET /rides/nearby`, `GET /rides/all`, `GET /rides/search`). |
 | `PUT /ride/{id}` (or `PATCH /ride/{id}`) | Ride edit | **missing** | Not implemented; drivers delete (`DELETE /ride/{id}/delete`) and recreate rides. |
-| `POST /ride/{id}/cancel` | Ride cancel | **missing** | Use `DELETE /ride/{id}/delete`. |
-| `GET /ride/{id}/passengers` | Dedicated ride roster | **missing** | Joined passengers are returned in `joined_users` on ride list responses. |
-| `GET /driver/documents` | Driver per-document status | **missing** | `GET /driver/status` returns only the account-wide `status` enum (`not_started`, `submitted`, `needs_review`, `verified`, `rejected`, `expired`). Per-document rows are admin-only (`GET /admin/driver-documents`). |
 | `POST /ride/{id}/location` | Live trip tracking | **missing** | Out of scope (deferred). `GET /ride/{id}/progress` is elapsed-time based. |
 
 > Note: `AuthHandler.UpdatePhone` and `AuthHandler.VerifyPhone` also exist in `internal/handlers/auth.go` but are intentionally unregistered; clients must use the OTP-backed flows (`POST /update/phone/request-update` + `POST /update/phone/confirm-update` and `POST /auth/send-otp` + `POST /auth/verify-otp`).
@@ -61,8 +87,10 @@ All changes shipped through T20 are backwards compatible for existing Flutter bu
 - **Driver documents & admin review (T11, T12):** Added `GET /driver/status`, `POST /driver/documents/upload-url`, `POST /driver/documents/submit`, and feature-flagged admin endpoints (`GET /admin/driver-documents`, `POST /admin/driver-documents/{id}/approve`, `POST /admin/driver-documents/{id}/reject`, `DELETE /admin/users/{id}/avatar`).
 - **Notifications & Push (T14, T15):** `GET /notifications` returns UTC `created_at`/`updated_at`, optional `timestamp_unknown`, `metadata`, `deep_link`, and `group_chat=true` (`grouped_ids`). Added `driver_document_expiry` notification type. `POST /push/register` is atomic and session-bound; logout deactivates session tokens and logout-all deactivates all account tokens.
 
-## Upcoming planned contract changes (not yet implemented)
+## T23 and T24 shipped contract changes
 
 - **T23 (Signup alignment):** `phone` becomes optional (`NULL`), password policy tightens (8+ chars, 1 uppercase, 1 number -> `weak_password`), email OTP errors refine to `otp_invalid`, `otp_expired`, `otp_locked`, and `Retry-After` is sent on every OTP `429`.
 - **T24 (Account deletion and notification preferences):** `DELETE /me` re-authenticates with the current password and returns 204 after deletion. `GET` and `PUT /me/notification-preferences` are available without FCM and expose the account reminder lead and activity toggles.
-- **T21 (On hold):** Optional `route_polyline`, `distance_m`, and `duration_s` on ride create and read responses.
+## On hold
+
+- **T21:** Optional `route_polyline`, `distance_m`, and `duration_s` on ride create and read responses.

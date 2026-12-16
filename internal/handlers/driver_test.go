@@ -133,3 +133,42 @@ func TestDriverDocumentUploadAuthorization(t *testing.T) {
 	}
 	require.Len(t, signedKeys, 3)
 }
+
+func TestDriverDocumentsCallerScope(t *testing.T) {
+	db := testutils.SetupTestDB(t, &models.User{})
+	conn, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	setupRideApprovals(t, db)
+	require.NoError(t, db.Exec("CREATE TABLE driver_document_reviews (document_id integer PRIMARY KEY, reviewed_at datetime, expires_on date)").Error)
+	jwt := services.NewJWTSvc("fixture-driver-document-status", db)
+	caller := models.User{Email: "caller@example.test"}
+	other := models.User{Email: "other@example.test"}
+	for _, user := range []*models.User{&caller, &other} {
+		require.NoError(t, db.Create(user).Error)
+	}
+	require.NoError(t, db.Exec(`INSERT INTO driver_documents
+		(id, driver_user_id, kind, object_key, created_at) VALUES (11, ?, 'driving_licence', 'other-private-key', ?)`,
+		other.ID, time.Now().UTC()).Error)
+	token, err := jwt.GenToken(int(caller.ID), caller.Email)
+	require.NoError(t, err)
+	router := gin.New()
+	router.Group("/", middleware.AuthMiddleware(jwt)).
+		GET("/driver/documents", NewDriverDocumentsHandler(services.NewDriverSvc(db), false, nil))
+	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/driver/documents?user_id=%d", other.ID), nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	reply := httptest.NewRecorder()
+	router.ServeHTTP(reply, req)
+	require.Equal(t, http.StatusOK, reply.Code, reply.Body.String())
+	require.Equal(t, "no-store", reply.Header().Get("Cache-Control"))
+	require.NotContains(t, reply.Body.String(), "other-private-key")
+	var payload struct {
+		Data services.DriverDocumentsStatus
+	}
+	require.NoError(t, json.Unmarshal(reply.Body.Bytes(), &payload))
+	require.True(t, payload.Data.CanOfferRides)
+	require.False(t, payload.Data.Verified)
+	for _, doc := range payload.Data.Documents {
+		require.Equal(t, "not_submitted", doc.Status)
+	}
+}

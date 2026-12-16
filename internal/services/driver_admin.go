@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"mride-backend/internal/verification"
@@ -17,6 +18,7 @@ var (
 	ErrDriverAdminStale        = errors.New("a newer document has superseded this submission")
 	ErrDriverAdminExpiry       = errors.New("provide a valid expiry date in YYYY-MM-DD on or after today in India")
 	ErrDriverAvatarUnavailable = errors.New("avatar storage is unavailable")
+	ErrDriverAdminReason       = errors.New("reason_code is invalid for this decision")
 )
 
 const latestDriverDocument = `NOT EXISTS (
@@ -31,6 +33,7 @@ type driverDocumentDecision struct {
 	Decision   string
 	ExpiresOn  *time.Time
 	DecidedAt  time.Time
+	ReasonCode *string
 }
 
 type driverAdminAction struct {
@@ -41,6 +44,7 @@ type driverAdminAction struct {
 	Action       string
 	ExpiresOn    *time.Time
 	CreatedAt    time.Time
+	ReasonCode   *string
 }
 
 type DriverAdminDocument struct {
@@ -53,29 +57,34 @@ type DriverAdminDocument struct {
 	OCRExpiry    string     `json:"ocr_expires_on,omitempty"`
 	Expiry       string     `json:"expires_on,omitempty"`
 	Decision     string     `json:"decision,omitempty"`
+	ReasonCode   *string    `json:"reason_code,omitempty"`
 	Findings     []string   `json:"findings" gorm:"-"`
 	RawFindings  string     `json:"-"`
 }
 
 type DriverAdmin struct {
-	db      *gorm.DB
-	avatars *AvatarPublisher
+	db        *gorm.DB
+	avatars   *AvatarPublisher
+	documents *S3Uploads
 }
 
-func NewDriverAdmin(db *gorm.DB, avatars *AvatarPublisher) *DriverAdmin {
-	return &DriverAdmin{db: db, avatars: avatars}
+func NewDriverAdmin(db *gorm.DB, avatars *AvatarPublisher, documents *S3Uploads) *DriverAdmin {
+	return &DriverAdmin{db: db, avatars: avatars, documents: documents}
 }
 
-func (s *DriverAdmin) List(ctx context.Context, before uint) ([]DriverAdminDocument, error) {
+func (s *DriverAdmin) List(ctx context.Context, before uint, needsReview bool) ([]DriverAdminDocument, error) {
 	query := s.db.WithContext(ctx).Table("driver_documents d").
 		Select("d.id, d.driver_user_id, d.vehicle_id, d.kind, d.created_at AS submitted_at, r.reviewed_at, " +
-			"CAST(r.expires_on AS text) AS ocr_expiry, CAST(a.expires_on AS text) AS expiry, a.decision, " +
+			"CAST(r.expires_on AS text) AS ocr_expiry, CAST(a.expires_on AS text) AS expiry, a.decision, a.reason_code, " +
 			"COALESCE(r.findings, '[]') AS raw_findings").
 		Joins("LEFT JOIN driver_document_reviews r ON r.document_id = d.id").
 		Joins("LEFT JOIN driver_document_decisions a ON a.document_id = d.id").
 		Where(latestDriverDocument).Order("d.id DESC").Limit(50)
 	if before != 0 {
 		query = query.Where("d.id < ?", before)
+	}
+	if needsReview {
+		query = query.Where("r.reviewed_at IS NOT NULL AND a.document_id IS NULL")
 	}
 	documents := make([]DriverAdminDocument, 0)
 	if err := query.Find(&documents).Error; err != nil {
@@ -95,9 +104,45 @@ func (s *DriverAdmin) List(ctx context.Context, before uint) ([]DriverAdminDocum
 	return documents, nil
 }
 
+type DriverReviewDownload struct {
+	URL       string    `json:"url"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+func (s *DriverAdmin) ReviewDownload(ctx context.Context, documentID uint) (DriverReviewDownload, error) {
+	if s.documents == nil {
+		return DriverReviewDownload{}, errors.New("driver review storage is unavailable")
+	}
+	var document driverDocument
+	if err := s.db.WithContext(ctx).Table("driver_documents d").Select("d.object_key").Where("d.id = ?", documentID).
+		Where(latestDriverDocument).
+		Where("EXISTS (SELECT 1 FROM driver_document_reviews r WHERE r.document_id = d.id AND r.reviewed_at IS NOT NULL)").
+		Where("NOT EXISTS (SELECT 1 FROM driver_document_decisions a WHERE a.document_id = d.id)").
+		Take(&document).Error; err != nil {
+		return DriverReviewDownload{}, driverAdminLookupError(err)
+	}
+	if !strings.HasPrefix(document.ObjectKey, "driver-documents/") {
+		return DriverReviewDownload{}, ErrDriverAdminTarget
+	}
+	const ttl = 2 * time.Minute
+	expires := time.Now().UTC().Add(ttl)
+	link, err := s.documents.SignDriverReviewDownload(ctx, document.ObjectKey, ttl)
+	if err != nil {
+		return DriverReviewDownload{}, err
+	}
+	return DriverReviewDownload{URL: link, ExpiresAt: expires}, nil
+}
+
 // Decide serializes decisions for one driver and records the actor and outcome
 // in the same transaction as the decision and profile status.
-func (s *DriverAdmin) Decide(ctx context.Context, actor int, documentID uint, approve bool, expiry string) error {
+func (s *DriverAdmin) Decide(ctx context.Context, actor int, documentID uint, approve bool, expiry, reason string) error {
+	if !validDriverAdminReason(approve, reason) {
+		return ErrDriverAdminReason
+	}
+	var reasonCode *string
+	if reason != "" {
+		reasonCode = &reason
+	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var document driverDocument
 		if err := tx.Select("id", "driver_user_id").Take(&document, documentID).Error; err != nil {
@@ -116,7 +161,7 @@ func (s *DriverAdmin) Decide(ctx context.Context, actor int, documentID uint, ap
 		}
 
 		now := tx.NowFunc().UTC()
-		row := driverDocumentDecision{DocumentID: documentID, Decision: "rejected", DecidedAt: now}
+		row := driverDocumentDecision{DocumentID: documentID, Decision: "rejected", DecidedAt: now, ReasonCode: reasonCode}
 		if approve {
 			date, err := approvedDriverExpiry(tx, documentID, expiry, driverReviewDay(now))
 			if err != nil {
@@ -125,7 +170,7 @@ func (s *DriverAdmin) Decide(ctx context.Context, actor int, documentID uint, ap
 			row.Decision, row.ExpiresOn = "approved", date
 		}
 		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "document_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"decision", "expires_on", "decided_at"})}).Create(&row).Error; err != nil {
+			DoUpdates: clause.AssignmentColumns([]string{"decision", "expires_on", "decided_at", "reason_code"})}).Create(&row).Error; err != nil {
 			return err
 		}
 		status, err := driverDecisionStatus(tx, document.DriverUserID, driverReviewDay(now))
@@ -137,8 +182,22 @@ func (s *DriverAdmin) Decide(ctx context.Context, actor int, documentID uint, ap
 			return err
 		}
 		return tx.Create(&driverAdminAction{ActorUserID: actor, TargetUserID: document.DriverUserID,
-			DocumentID: &documentID, Action: "document_" + row.Decision, ExpiresOn: row.ExpiresOn, CreatedAt: now}).Error
+			DocumentID: &documentID, Action: "document_" + row.Decision, ExpiresOn: row.ExpiresOn, CreatedAt: now, ReasonCode: row.ReasonCode}).Error
 	})
+}
+
+func validDriverAdminReason(approve bool, reason string) bool {
+	if reason == "" {
+		return true // Legacy operator clients may omit the reason.
+	}
+	if approve {
+		return reason == "verified"
+	}
+	switch reason {
+	case "unreadable", "expired", "mismatch", "duplicate", "invalid_document", "other":
+		return true
+	}
+	return false
 }
 
 func approvedDriverExpiry(tx *gorm.DB, documentID uint, input string, today time.Time) (*time.Time, error) {

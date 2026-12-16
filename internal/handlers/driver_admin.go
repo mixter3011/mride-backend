@@ -17,23 +17,11 @@ func RegisterDriverAdmin(protected *gin.RouterGroup, service *services.DriverAdm
 	if !enabled {
 		return nil
 	}
-	admins := make(map[int]bool)
-	for _, raw := range strings.Split(allowedIDs, ",") {
-		id, err := strconv.Atoi(strings.TrimSpace(raw))
-		if err != nil || id <= 0 {
-			return errors.New("DRIVER_ADMIN_USER_IDS must contain comma-separated positive user IDs")
-		}
-		admins[id] = true
+	guard, err := NewDriverAdminGuard(allowedIDs)
+	if err != nil {
+		return err
 	}
-	group := protected.Group("/admin", func(c *gin.Context) {
-		c.Header("Cache-Control", "no-store")
-		if !admins[c.GetInt("user_id")] {
-			c.Abort()
-			driverDocumentError(c, http.StatusForbidden, "driver_admin_required", "Driver review administrator access is required")
-			return
-		}
-		c.Next()
-	})
+	group := protected.Group("/admin", guard)
 	group.GET("/driver-documents", func(c *gin.Context) {
 		var before uint64
 		if raw, present := c.GetQuery("before"); present {
@@ -44,12 +32,29 @@ func RegisterDriverAdmin(protected *gin.RouterGroup, service *services.DriverAdm
 				return
 			}
 		}
-		docs, err := service.List(c.Request.Context(), uint(before))
+		status := c.Query("status")
+		if status != "" && status != "needs_review" {
+			driverDocumentError(c, http.StatusBadRequest, "invalid_driver_review_status", "Status must be needs_review")
+			return
+		}
+		docs, err := service.List(c.Request.Context(), uint(before), status == "needs_review")
 		if err != nil {
 			writeDriverAdminError(c, err)
 			return
 		}
 		utils.SuccJSON(c, "Driver documents retrieved", docs)
+	})
+	group.GET("/driver-documents/:id/image", func(c *gin.Context) {
+		id, ok := driverAdminTargetID(c)
+		if !ok {
+			return
+		}
+		link, err := service.ReviewDownload(c.Request.Context(), id)
+		if err != nil {
+			writeDriverAdminError(c, err)
+			return
+		}
+		utils.SuccJSON(c, "Driver document download authorized", link)
 	})
 	decision := func(approve bool) gin.HandlerFunc {
 		return func(c *gin.Context) {
@@ -59,12 +64,13 @@ func RegisterDriverAdmin(protected *gin.RouterGroup, service *services.DriverAdm
 			}
 			var input struct {
 				Expiry string `json:"expires_on"`
+				Reason string `json:"reason_code"`
 			}
-			if approve && c.Request.ContentLength != 0 && c.ShouldBindJSON(&input) != nil {
-				driverDocumentError(c, http.StatusBadRequest, "invalid_driver_decision", "Provide an expiry date in YYYY-MM-DD")
+			if c.Request.ContentLength != 0 && c.ShouldBindJSON(&input) != nil {
+				driverDocumentError(c, http.StatusBadRequest, "invalid_driver_decision", "Provide a JSON decision with an optional reason code and expiry date")
 				return
 			}
-			if err := service.Decide(c.Request.Context(), c.GetInt("user_id"), id, approve, input.Expiry); err != nil {
+			if err := service.Decide(c.Request.Context(), c.GetInt("user_id"), id, approve, input.Expiry, input.Reason); err != nil {
 				writeDriverAdminError(c, err)
 				return
 			}
@@ -87,6 +93,26 @@ func RegisterDriverAdmin(protected *gin.RouterGroup, service *services.DriverAdm
 	return nil
 }
 
+func NewDriverAdminGuard(allowedIDs string) (gin.HandlerFunc, error) {
+	admins := make(map[int]bool)
+	for _, raw := range strings.Split(allowedIDs, ",") {
+		id, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil || id <= 0 {
+			return nil, errors.New("DRIVER_ADMIN_USER_IDS must contain comma-separated positive user IDs")
+		}
+		admins[id] = true
+	}
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		if !admins[c.GetInt("user_id")] {
+			c.Abort()
+			driverDocumentError(c, http.StatusForbidden, "driver_admin_required", "Driver review administrator access is required")
+			return
+		}
+		c.Next()
+	}, nil
+}
+
 func driverAdminTargetID(c *gin.Context) (uint, bool) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 63)
 	if err != nil || id == 0 {
@@ -104,6 +130,8 @@ func writeDriverAdminError(c *gin.Context, err error) {
 		driverDocumentError(c, http.StatusConflict, "driver_document_superseded", err.Error())
 	case errors.Is(err, services.ErrDriverAdminExpiry):
 		driverDocumentError(c, http.StatusBadRequest, "invalid_driver_expiry", err.Error())
+	case errors.Is(err, services.ErrDriverAdminReason):
+		driverDocumentError(c, http.StatusBadRequest, "invalid_driver_reason_code", err.Error())
 	default:
 		driverDocumentError(c, http.StatusServiceUnavailable, "driver_admin_unavailable", "Driver administration is temporarily unavailable")
 	}

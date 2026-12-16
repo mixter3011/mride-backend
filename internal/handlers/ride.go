@@ -18,13 +18,15 @@ import (
 	"mride-backend/internal/utils"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 type RideService interface {
 	CreateRide(userID uint, req models.CreateRideReq) (*models.RideResp, error)
 	DeleteRide(userID, rideID uint) error
+	CancelRide(ctx context.Context, userID, rideID uint) error
 	GetAllUserRides(userID uint) ([]models.RideResp, error)
-	GetRideByID(rideID uint) (*models.RideResp, error)
+	GetRideDetail(ctx context.Context, userID, rideID uint) (models.RideDetail, error)
 	SearchRides(from, to string, locationReq *models.SearchByLocationReq) ([]models.RideResp, error)
 	GetNearbyRides(userID uint, req models.NearbyRidesReq) ([]models.RideResp, error)
 	JoinRide(userID, rideID uint) error
@@ -133,9 +135,31 @@ func writeRideMutationError(c *gin.Context, err error) {
 		rideVerificationError(c, http.StatusForbidden, "driver_not_verified", "Use a vehicle with current driver document approvals to create a ride")
 	case errors.Is(err, services.ErrDriverVerificationUnavailable):
 		rideVerificationError(c, http.StatusServiceUnavailable, "driver_verification_unavailable", "Could not check driver verification")
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		rideVerificationError(c, http.StatusNotFound, "ride_not_found", "Ride not found")
+	case errors.Is(err, services.ErrRideCancellationConflict):
+		rideVerificationError(c, http.StatusConflict, "ride_not_cancellable", "Ride cannot be cancelled in its current state")
+	case errors.Is(err, services.ErrRideCancellationFailed):
+		rideVerificationError(c, http.StatusInternalServerError, "ride_cancel_failed", "Could not cancel ride")
 	default:
 		utils.ErrJSON(c, http.StatusBadRequest, err.Error())
 	}
+}
+
+func (h *RideHandler) CancelRide(c *gin.Context) {
+	caller := c.GetInt("user_id")
+	if caller <= 0 {
+		rideVerificationError(c, http.StatusUnauthorized, "unauthorized", "Authentication required")
+		return
+	}
+	rideID, err := strconv.ParseUint(c.Param("id"), 10, strconv.IntSize-1)
+	if err != nil || rideID == 0 {
+		rideVerificationError(c, http.StatusBadRequest, "invalid_ride_id", "Ride ID must be a positive integer")
+		return
+	}
+	h.writeRideMutation(c, uint(caller), "cancel", rideID, "Ride cancelled successfully", func(service RideService) (any, error) {
+		return nil, service.CancelRide(c.Request.Context(), uint(caller), uint(rideID))
+	})
 }
 
 func (h *RideHandler) DeleteRide(c *gin.Context) {
@@ -162,6 +186,7 @@ func (h *RideHandler) DeleteRide(c *gin.Context) {
 }
 
 func (h *RideHandler) GetMyRides(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	userID, exists := c.Get("user_id")
 	if !exists {
 		utils.ErrJSON(c, http.StatusUnauthorized, "User not authenticated")
@@ -178,20 +203,42 @@ func (h *RideHandler) GetMyRides(c *gin.Context) {
 }
 
 func (h *RideHandler) GetRide(c *gin.Context) {
-	rideIDStr := c.Param("id")
-	rideID, err := strconv.Atoi(rideIDStr)
-	if err != nil {
-		utils.ErrJSON(c, http.StatusBadRequest, "Invalid ride ID")
+	if detail, ok := h.readRideDetail(c); ok {
+		utils.SuccJSON(c, "Ride retrieved successfully", detail)
+	}
+}
+
+func (h *RideHandler) GetRideRoster(c *gin.Context) {
+	detail, ok := h.readRideDetail(c)
+	if !ok {
 		return
 	}
-
-	resp, err := h.rideSvc.GetRideByID(uint(rideID))
-	if err != nil {
-		utils.ErrJSON(c, http.StatusNotFound, "Ride not found")
+	if detail.MyRole == "" {
+		rideVerificationError(c, http.StatusNotFound, "ride_not_found", "Ride not found")
 		return
 	}
+	utils.SuccJSON(c, "Ride roster retrieved successfully", detail.Roster)
+}
 
-	utils.SuccJSON(c, "Ride retrieved successfully", resp)
+func (h *RideHandler) readRideDetail(c *gin.Context) (models.RideDetail, bool) {
+	c.Header("Cache-Control", "no-store")
+	caller := c.GetInt("user_id")
+	if caller <= 0 {
+		rideVerificationError(c, http.StatusUnauthorized, "unauthorized", "Authentication required")
+		return models.RideDetail{}, false
+	}
+	rideID, err := strconv.ParseUint(c.Param("id"), 10, strconv.IntSize-1)
+	if err != nil || rideID == 0 {
+		rideVerificationError(c, http.StatusBadRequest, "invalid_ride_id", "Ride ID must be a positive integer")
+		return models.RideDetail{}, false
+	}
+	detail, err := h.rideSvc.GetRideDetail(c.Request.Context(), uint(caller), uint(rideID))
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		rideVerificationError(c, http.StatusNotFound, "ride_not_found", "Ride not found")
+	} else if err != nil {
+		rideVerificationError(c, http.StatusInternalServerError, "ride_detail_failed", "Could not retrieve ride")
+	}
+	return detail, err == nil
 }
 
 func (h *RideHandler) SearchRides(c *gin.Context) {

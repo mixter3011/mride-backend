@@ -49,6 +49,12 @@ email-verification rollout, Traefik recreation, or a rollback.
    Set `TRUSTED_PROXY_IPS` to Traefik's exact IP on a shared network. Use the
    CIDR only when all peers in that subnet are trusted.
 
+   In the private Compose environment file, single-quote values containing literal
+   dollar signs. Quote the value itself and keep the key outside the quotes.
+   Production Compose rejects a blank database name, user, password, or JWT signing
+   key. Prefer a complete percent-encoded `DB_URL` override when database credentials
+   contain URI delimiters. [Docker Compose interpolation rules](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/)
+
    - **Avatars.** Set `AVATAR_S3_BUCKET`, `AVATAR_CDN_BASE_URL`, and the API IAM
      credentials with `AWS_REGION`. Start with `AVATAR_REQUIRED=false`.
    - **Driver documents.** Set a separate private `DRIVER_DOCUMENTS_S3_BUCKET` with
@@ -64,13 +70,18 @@ email-verification rollout, Traefik recreation, or a rollback.
      go to manual image-quality review. For authorized review operators set
      `DRIVER_ADMIN_ENABLED=true` and comma-separated `DRIVER_ADMIN_USER_IDS`.
      Keep `REQUIRE_DRIVER_VERIFICATION=false` until the approval workflow is ready.
-   - **Push.** Set `FIREBASE_PROJECT_ID=mridefront` with
-     `FIREBASE_CREDENTIALS` or a credential file mounted at the API path set in
-     `FIREBASE_CREDENTIALS_FILE`. Apply the [APNs key and legacy-token procedure](archive/tasks-done.md#t15d-firebase-and-apns-rollout)
-     for iOS bundle `com.mriirs.mride`. Use the exact current device registration
-     or an explicit FCM unregistered result to identify legacy tokens for retirement.
+   - **Push.** Provision the existing service-account file as `firebase-mridefront.json`
+     at the production checkout root. The Compose bind is read-only at
+     `/run/secrets/firebase.json`. The runtime app account has numeric group 10001.
+     Keep the host file private and readable by that group. Set
+     `FIREBASE_PROJECT_ID=mridefront` and follow the
+     [Firebase/APNs rollout](archive/tasks-done.md#t15d-firebase-and-apns-rollout) for
+     the iOS app and legacy-token procedure. Production startup requires working
+     credentials.
 
    ```sh
+   sudo chown root:10001 firebase-mridefront.json
+   sudo chmod 0640 firebase-mridefront.json
    prod config --quiet
    docker compose -p "$TRAEFIK_PROJECT" -f docker-compose.traefik.yml config --quiet
    ```
@@ -239,3 +250,117 @@ email-verification rollout, Traefik recreation, or a rollback.
      -f "$release_dir/traefik-previous.yml" -f "$release_dir/traefik-rollback.yml" \
      up -d --no-deps --force-recreate --pull never traefik
    ```
+
+## Production container hardening
+
+After confirming a fresh backup and the Firebase file permissions above, apply the production Compose changes using the actual project names from step 1. PostgreSQL restarts to apply the loopback bind. Traefik uses a separate project and keeps its TLS storage. The dashboard has no published endpoint.
+
+```sh
+prod up -d --no-deps --force-recreate --wait postgres
+api_compose up -d --build --force-recreate "${api_services[@]}"
+docker compose -p "$TRAEFIK_PROJECT" -f docker-compose.traefik.yml up -d --no-deps --force-recreate traefik
+```
+
+Use the exact configured Compose files for the app, including the OCR overlay when enabled. Run steps 5 and 6 to confirm trusted proxy settings and health. Never use `--remove-orphans` with the production file.
+
+CI checks the runtime image before it can deploy. The same check can be run on a Docker build host without mounting the checkout or credential file into the test container.
+
+```sh
+docker build -t mride-api:artifact-check .
+docker run --rm --network none --entrypoint sh mride-api:artifact-check -ec '
+  test -z "$(find /app -type f \( -name ".env*" -o -name "firebase-*.json" -o -name "*adminsdk*.json" \) -print -quit)"
+'
+```
+
+## Scheduled backups and restore drill
+
+Use the running production Compose project and a directory readable only by the operator. The script writes a custom-format archive, checks its size, and lists its table of contents before publishing the file. It keeps its own archives for 14 days and prints the verified archive path on success. [pg_dump](https://www.postgresql.org/docs/15/app-pgdump.html) · [pg_restore](https://www.postgresql.org/docs/15/app-pgrestore.html)
+
+```sh
+COMPOSE_PROJECT_NAME="$PROD_PROJECT" ./scripts/backup.sh
+```
+
+Schedule daily from an account authorized to use the production Docker project. Substitute the actual checkout, backup directory and Compose project. The run follows the cron host's timezone. Create the log directory with mode 0700 before adding the cron entry.
+
+```cron
+COMPOSE_PROJECT_NAME=mride
+15 2 * * * /srv/mride/scripts/backup.sh /srv/mride/backups >> /srv/mride/backups/cron.log 2>&1
+```
+
+Copy each validated archive to a private offsite destination with restricted credentials and encryption at rest. This example assumes the operator configured an encrypted `rclone` remote. Verify the copy before recording the backup as available offsite.
+
+```sh
+archive="$(COMPOSE_PROJECT_NAME="$PROD_PROJECT" ./scripts/backup.sh)" &&
+  rclone copyto "$archive" "mride-backup:postgres/$(basename "$archive")" &&
+  rclone check --one-way --include "/$(basename "$archive")" "$(dirname "$archive")" mride-backup:postgres
+```
+
+Run a restore drill on a separate Docker host using a verified archive and the PostgreSQL major version used in production. The scratch container has no published port or shared volume. The following block stops only the scratch container started by the drill.
+
+```sh
+(
+  set -eu
+  : "${archive:?Set archive to a verified PostgreSQL dump}"
+  scratch="mride-restore-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+  docker run --rm -d --network none --name "$scratch" \
+    -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=mride_restore_check postgres:15 >/dev/null
+  trap 'docker stop "$scratch" >/dev/null' EXIT
+  for attempt in $(seq 1 30); do
+    if docker exec "$scratch" pg_isready -h 127.0.0.1 -U postgres -d mride_restore_check; then
+      break
+    fi
+    sleep 2
+  done
+  docker exec "$scratch" pg_isready -h 127.0.0.1 -U postgres -d mride_restore_check
+  docker exec -i "$scratch" pg_restore --exit-on-error --no-owner --no-privileges \
+    -U postgres -d mride_restore_check < "$archive"
+  docker exec "$scratch" psql -X -v ON_ERROR_STOP=1 -U postgres -d mride_restore_check \
+    -c "SELECT to_regclass('public.users') AS users, to_regclass('public.rides') AS rides;"
+)
+```
+
+Confirm both tables appear and record the archive timestamp, duration and result without exporting restored personal data. Configure an external uptime check for `GET /healthz` at least every five minutes with an alert on repeated non-200 or timeout results. Check the same endpoint manually after deployment.
+
+```sh
+curl --fail --silent --show-error --max-time 10 "${API_BASE_URL}/healthz"
+```
+
+## Driver document review CLI
+
+Enable `DRIVER_ADMIN_ENABLED=true` and set `DRIVER_ADMIN_USER_IDS` to comma-separated positive account IDs. The same operator signs in normally and supplies their access token. The review queue needs a private `DRIVER_DOCUMENTS_S3_BUCKET` distinct from `AVATAR_S3_BUCKET`, a stable base64-encoded 32-byte `DRIVER_DOCUMENT_ENCRYPTION_KEY`, and S3 `GetObject` on `driver-documents/`. Enable the OCR sidecar with `DRIVER_OCR_ENDPOINT=http://driver-ocr:8081/extract` and the internal OCR Compose override. See the production setup above for startup and backups. With the review feature off, these routes return 404. A signed-in account outside the allowlist receives 403.
+
+Run from a trusted machine and a shell with tracing disabled. Keep the link and image in a private session directory. The link is a bearer credential valid for up to 120 seconds. The CLI prints an ID, kind, submission time and OCR expiry when present. It leaves tokens, signed URLs and document numbers out of its output.
+
+```bash
+set +x
+umask 077
+review_dir="$(mktemp -d)"
+go build -o "$review_dir/driver-review" ./cmd/driver-review
+review="$review_dir/driver-review"
+read -r -p 'API HTTPS origin: ' MRIDE_REVIEW_API
+read -r -s -p 'Operator access token: ' MRIDE_REVIEW_TOKEN
+printf '\n'
+export MRIDE_REVIEW_API MRIDE_REVIEW_TOKEN
+
+"$review" list
+# Pass the last ID as --before to page older records.
+read -r -p 'Review document ID: ' REVIEW_ID
+"$review" image --id "$REVIEW_ID" --out "$review_dir/download.url"
+IFS= read -r signed_url < "$review_dir/download.url"
+printf 'url = "%s"\n' "$signed_url" |
+  curl --proto '=https' --fail --silent --config - --output "$review_dir/document"
+unset signed_url
+```
+
+Open the downloaded file locally and confirm the review before submitting. An approval uses `verified`; supply `--expires-on YYYY-MM-DD` if the OCR expiry is unavailable or needs correction. Rejection codes are `unreadable`, `expired`, `mismatch`, `duplicate`, `invalid_document`, and `other`. Dry run validates arguments locally without requesting a link or recording a decision.
+
+```bash
+"$review" approve --id "$REVIEW_ID" --reason verified --dry-run
+"$review" reject --id "$REVIEW_ID" --reason unreadable --dry-run
+# Run only the reviewed decision, with --dry-run removed.
+unset MRIDE_REVIEW_TOKEN
+rm -f -- "$review_dir/download.url" "$review_dir/document" "$review_dir/driver-review"
+rmdir -- "$review_dir"
+```
+
+The CLI uses GET `/admin/driver-documents?status=needs_review&before=<id>` (omit the cursor on page one), GET `/admin/driver-documents/<id>/image`, and POST `/admin/driver-documents/<id>/approve` or `/reject` with a JSON `reason_code`. Decisions return 204. Re-list when a document is superseded or decided. Store any copy of the actual document only in the approved review environment.

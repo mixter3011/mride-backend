@@ -19,6 +19,19 @@ type S3Uploads struct {
 	presigner *s3.PresignClient
 }
 
+func (s *S3Uploads) SignDriverReviewDownload(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	signed, err := s.presigner.PresignGetObject(ctx, &s3.GetObjectInput{
+		Bucket:                     aws.String(s.bucket),
+		Key:                        aws.String(key),
+		ResponseCacheControl:       aws.String("private, no-store"),
+		ResponseContentDisposition: aws.String("attachment"),
+	}, s3.WithPresignExpires(ttl))
+	if err != nil {
+		return "", err
+	}
+	return signed.URL, nil
+}
+
 func (s *S3Uploads) ReadUpload(ctx context.Context, key string, max int64) ([]byte, string, error) {
 	return s.readBoundedUpload(ctx, key, max, ErrInvalidAvatarObject)
 }

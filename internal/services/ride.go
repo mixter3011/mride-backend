@@ -25,6 +25,8 @@ var (
 	ErrDriverNotVerified             = errors.New("driver or vehicle lacks current approvals")
 	ErrDriverVerificationUnavailable = errors.New("driver verification is unavailable")
 	ErrRideProgressNotFound          = errors.New("ride not found")
+	ErrRideCancellationConflict      = errors.New("ride cannot be cancelled in its current state")
+	ErrRideCancellationFailed        = errors.New("could not cancel ride")
 )
 
 type RideSvc struct {
@@ -273,6 +275,64 @@ func (r *RideSvc) DeleteRide(userID, rideID uint) error {
 	return nil
 }
 
+func (r *RideSvc) CancelRide(ctx context.Context, userID, rideID uint) error {
+	data, err := json.Marshal(models.NotificationData{RideID: rideID, UserID: userID, ActionType: "cancel"})
+	if err != nil {
+		return ErrRideCancellationFailed
+	}
+	var notices []models.Notification
+	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var ride models.Ride
+		// Join and cancel lock the same ride row before reading its active seats.
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id", "status").Where("id = ? AND user_id = ?", rideID, userID).Take(&ride).Error; err != nil {
+			return err
+		}
+		if !ride.SharesContactDetails() {
+			return ErrRideCancellationConflict
+		}
+		if err := tx.Model(&ride).Update("status", "cancelled").Error; err != nil {
+			return err
+		}
+		var passengers []models.RidePassenger
+		if err := tx.Model(&passengers).Where("ride_id = ? AND status = ?", rideID, "active").
+			Clauses(clause.Returning{Columns: []clause.Column{{Name: "passenger_id"}}}).
+			Update("status", "cancelled").Error; err != nil {
+			return err
+		}
+		recipients := make(map[uint]struct{}, len(passengers))
+		for _, passenger := range passengers {
+			if _, sent := recipients[passenger.PassengerID]; sent {
+				continue
+			}
+			recipients[passenger.PassengerID] = struct{}{}
+			notices = append(notices, models.Notification{
+				UserID: passenger.PassengerID, Type: models.NotificationTypeRideCancelled, Title: "Ride cancelled",
+				Message: "The driver cancelled the ride you joined.", Data: data,
+			})
+		}
+		if len(notices) == 0 {
+			return nil
+		}
+		return tx.CreateInBatches(&notices, 100).Error
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, ErrRideCancellationConflict) {
+			return err
+		}
+		return fmt.Errorf("%w: %w", ErrRideCancellationFailed, err)
+	}
+	r.publishRideChange(userID, rideID, "cancelled")
+	if notifier, ok := r.notificationSvc.(*NotificationSvc); ok && notifier != nil {
+		r.afterRideCommit(func(_ *gorm.DB) {
+			for i := range notices {
+				notifier.deliverNotification(&notices[i])
+			}
+		})
+	}
+	return nil
+}
+
 func (r *RideSvc) GetRidesByUser(userID uint) ([]models.Ride, error) {
 	var rides []models.Ride
 	err := r.db.Where("user_id = ?", userID).Order("created_at DESC").Find(&rides).Error
@@ -299,6 +359,75 @@ func (r *RideSvc) GetRideByID(rideID uint) (*models.RideResp, error) {
 		JoinedUsers:    joinedUsers,
 		AvailableSeats: ride.PassengerCount - int(joinedCount),
 	}, nil
+}
+
+func (r *RideSvc) GetRideDetail(ctx context.Context, userID, rideID uint) (models.RideDetail, error) {
+	var detail models.RideDetail
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var ride models.Ride
+		if err := tx.Preload("User").Take(&ride, rideID).Error; err != nil {
+			return err
+		}
+		if ride.User.ID == 0 || ride.User.AccountDeletedAt != nil {
+			return gorm.ErrRecordNotFound
+		}
+
+		var passengers []models.RidePassenger
+		if err := tx.Preload("Passenger").
+			Where("ride_id = ? AND status = ?", rideID, "active").
+			Order("created_at, id").Find(&passengers).Error; err != nil {
+			return err
+		}
+		for _, p := range passengers {
+			if p.PassengerID == userID && p.Passenger.AccountDeletedAt == nil {
+				detail.MyRole = "passenger"
+				break
+			}
+		}
+		if ride.UserID == userID {
+			detail.MyRole = "driver"
+		}
+		if detail.MyRole == "" && ((ride.Status != "active" && ride.Status != "scheduled") ||
+			ride.DepartureTime.Before(tx.NowFunc())) {
+			return gorm.ErrRecordNotFound
+		}
+
+		share := ride.SharesContactDetails()
+		detail.Driver = rideContact(ride.User, "driver", ride.CreatedAt, share && detail.MyRole == "passenger")
+		plate := maskRidePlate(ride.CarNumber)
+		detail.Ride = models.RideDetailSummary{
+			ID: ride.ID, UserID: ride.UserID, CarNumber: plate, MaskedPlate: plate, CarModel: ride.CarModel,
+			PassengerCount: ride.PassengerCount, Price: ride.Price,
+			FromLocation: ride.FromLocation, FromLatitude: ride.FromLatitude, FromLongitude: ride.FromLongitude,
+			ToLocation: ride.ToLocation, ToLatitude: ride.ToLatitude, ToLongitude: ride.ToLongitude,
+			Pickup: ride.PickupPoint(), Destination: ride.DestinationPoint(), DepartureTime: ride.DepartureTime.UTC(),
+			Status: ride.Status, Driver: detail.Driver,
+		}
+		detail.AvailableSeats = max(0, ride.PassengerCount-len(passengers))
+		detail.HasPassengers = len(passengers) > 0
+		if detail.MyRole != "" {
+			detail.Roster = append(detail.Roster, detail.Driver)
+			for _, p := range passengers {
+				if p.Passenger.ID != 0 && p.Passenger.AccountDeletedAt == nil {
+					contact := rideContact(p.Passenger, "passenger", p.CreatedAt, share && detail.MyRole == "driver")
+					detail.Roster = append(detail.Roster, contact)
+					detail.JoinedUsers = append(detail.JoinedUsers, contact)
+				}
+			}
+		}
+		return nil
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	return detail, err
+}
+
+func rideContact(user models.User, role string, joinedAt time.Time, phoneVisible bool) models.RideContact {
+	contact := models.RideContact{
+		ID: user.ID, FullName: user.FullName, AvatarURL: user.AvatarURL, Role: role, JoinedAt: joinedAt.UTC(),
+	}
+	if phoneVisible {
+		contact.Phone = &user.Phone
+	}
+	return contact
 }
 
 func (r *RideSvc) SearchRides(from, to string, req *models.SearchByLocationReq) ([]models.RideResp, error) {
@@ -704,6 +833,7 @@ func (r *RideSvc) getCreatedRidesDetailed(userID uint) ([]models.RideResp, error
 			JoinedUsers:    joinedUsers,
 			AvailableSeats: ride.PassengerCount - int(joinedCount),
 			HasPassengers:  joinedCount > 0,
+			MyRole:         "driver",
 		})
 	}
 
@@ -732,6 +862,7 @@ func (r *RideSvc) getJoinedRidesDetailed(userID uint) ([]models.RideResp, error)
 			User:           ride.User,
 			AvailableSeats: ride.PassengerCount - int(joinedCount),
 			HasPassengers:  joinedCount > 0,
+			MyRole:         "passenger",
 		})
 	}
 
